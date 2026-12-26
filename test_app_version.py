@@ -15,9 +15,9 @@ from app_version import (
 class AppVersionTests(unittest.TestCase):
     def test_loads_version_and_build_number_from_pyproject(self):
         version, build_number = load_version_info()
-        self.assertEqual(version, "1.0.3")
-        self.assertEqual(build_number, 5)
-        self.assertEqual(APP_VERSION, "1.0.3")
+        self.assertEqual(version, "1.0.4")
+        self.assertEqual(build_number, 6)
+        self.assertEqual(APP_VERSION, "1.0.4")
         self.assertEqual(
             GITHUB_REPO_URL,
             "https://github.com/Toru8u/AntigravityEinkaufsliste",
@@ -48,8 +48,8 @@ class AppVersionTests(unittest.TestCase):
         project_dir = Path(__file__).resolve().parent
         get_pyproject = load_pyproject_toml(project_dir)
         self.assertEqual(get_pyproject("project.name"), "Einkaufsliste")
-        self.assertEqual(get_pyproject("project.version"), "1.0.3")
-        self.assertEqual(get_pyproject("tool.flet.build_number"), 5)
+        self.assertEqual(get_pyproject("project.version"), "1.0.4")
+        self.assertEqual(get_pyproject("tool.flet.build_number"), 6)
 
 
 if __name__ == "__main__":

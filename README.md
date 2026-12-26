@@ -1,6 +1,6 @@
 # Einkaufsliste
 
-**Version:** 1.0.3 · **Lizenz:** [MIT](LICENSE) · **GitHub:** [Toru8u/AntigravityEinkaufsliste](https://github.com/Toru8u/AntigravityEinkaufsliste)
+**Version:** 1.0.4 · **Lizenz:** [MIT](LICENSE) · **GitHub:** [Toru8u/AntigravityEinkaufsliste](https://github.com/Toru8u/AntigravityEinkaufsliste)
 
 Eine schlanke Einkaufslisten-App auf Basis von [Flet](https://flet.dev/) für Desktop und Android, die eine ausgewählte Todoist-Aufgabe und deren Unteraufgaben als Einkaufsliste verwaltet.
 
