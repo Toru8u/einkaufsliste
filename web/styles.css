@@ -236,6 +236,31 @@ body {
   background: var(--border);
 }
 
+.menu-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+}
+
+.menu-toggle[aria-checked="true"] .menu-check {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-text);
+}
+
+.menu-toggle[aria-checked="true"] .menu-check::before {
+  content: "✓";
+}
+
 .composer {
   display: flex;
   gap: 8px;

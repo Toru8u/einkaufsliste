@@ -432,3 +432,40 @@ export function filterCandidates(candidates, query) {
       String(c.taskId || "").toLowerCase().includes(needle)
   );
 }
+
+export function parseBoolPref(value, defaultValue = false) {
+  if (value === null || value === undefined) {
+    return defaultValue;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return value !== 0 && !Number.isNaN(value);
+  }
+  if (typeof value === "string") {
+    const cleaned = value.trim().toLowerCase();
+    if (["true", "1", "yes", "on"].includes(cleaned)) {
+      return true;
+    }
+    if (["false", "0", "no", "off"].includes(cleaned)) {
+      return false;
+    }
+  }
+  return defaultValue;
+}
+
+export function shouldTriggerAutoRefresh({
+  enabled,
+  configured,
+  busy,
+  dialogOpen,
+  nowMs,
+  lastSyncMs,
+  cooldownMs = 3000,
+}) {
+  if (!enabled || !configured || busy || dialogOpen) {
+    return false;
+  }
+  return nowMs - lastSyncMs >= cooldownMs;
+}

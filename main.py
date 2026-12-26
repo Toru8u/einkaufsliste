@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from time import monotonic
 import uuid
 
 import flet as ft
@@ -45,7 +46,43 @@ from todoist_config import (
 TODOIST_SYNC_URL = "https://api.todoist.com/api/v1/sync"
 CATEGORY_ORDER_STORAGE_KEY = "einkaufsliste.category_order"
 QUICK_ADD_STORAGE_KEY = "einkaufsliste.quick_add_items"
+AUTO_SORT_STORAGE_KEY = "einkaufsliste.auto_sort"
+AUTO_REFRESH_STORAGE_KEY = "einkaufsliste.auto_refresh"
+AUTO_REFRESH_COOLDOWN_SECONDS = 3.0
 MAX_SYNC_COMMANDS = 100
+
+
+def parse_bool_pref(value, default: bool = False) -> bool:
+    """Parse a persisted boolean preference value with a safe default."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in ("true", "1", "yes", "on"):
+            return True
+        if cleaned in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
+def should_trigger_auto_refresh(
+    *,
+    enabled: bool,
+    configured: bool,
+    busy: bool,
+    dialog_open: bool,
+    now: float,
+    last_sync_at: float,
+    cooldown_seconds: float = AUTO_REFRESH_COOLDOWN_SECONDS,
+) -> bool:
+    """Return True when a focus/resume event should trigger a silent Todoist refresh."""
+    if not (enabled and configured) or busy or dialog_open:
+        return False
+    return (now - last_sync_at) >= cooldown_seconds
 
 
 def add_task(api_client, shopping_task_id, shopping_item):
@@ -236,6 +273,26 @@ def main(page: ft.Page):
         except Exception as error:
             print(f"Error saving quick-add items: {error}")
 
+    def load_bool_pref(key: str, default: bool = False) -> bool:
+        try:
+            stored = page.client_storage.get(key)
+        except Exception as error:
+            print(f"Error loading preference {key}: {error}")
+            stored = None
+        return parse_bool_pref(stored, default=default)
+
+    def save_bool_pref(key: str, value: bool):
+        try:
+            page.client_storage.set(key, bool(value))
+        except Exception as error:
+            print(f"Error saving preference {key}: {error}")
+
+    auto_sort_enabled = load_bool_pref(AUTO_SORT_STORAGE_KEY, False)
+    auto_refresh_enabled = load_bool_pref(AUTO_REFRESH_STORAGE_KEY, False)
+    last_sync_at = 0.0
+    is_auto_refreshing = False
+    is_editing_task = False
+
     quick_add_items = load_quick_add_items()
     current_tasks = []
     quick_add_row = ft.Row(
@@ -296,6 +353,7 @@ def main(page: ft.Page):
         refresh_tasks(list(current_tasks))
 
     def open_edit_task_dialog(task):
+        nonlocal is_editing_task
         if not ensure_configured():
             return
 
@@ -304,6 +362,15 @@ def main(page: ft.Page):
                 edit_field.error_text = None
                 page.update()
 
+        def close_dialog(_=None):
+            nonlocal is_editing_task
+            is_editing_task = False
+            page.close(dialog)
+
+        def on_dialog_dismiss(_):
+            nonlocal is_editing_task
+            is_editing_task = False
+
         def save_edit(_):
             new_content = (edit_field.value or "").strip()
             if not new_content:
@@ -311,7 +378,7 @@ def main(page: ft.Page):
                 page.update()
                 return
             if new_content == task.content:
-                page.close(dialog)
+                close_dialog()
                 return
             try:
                 update_task_content(get_api(), task.id, new_content)
@@ -320,8 +387,15 @@ def main(page: ft.Page):
                 page.open(ft.SnackBar(ft.Text(f"Fehler beim Umbenennen: {error}")))
                 return
             task.content = new_content
-            page.close(dialog)
-            refresh_tasks(list(current_tasks))
+            close_dialog()
+            if auto_sort_enabled:
+                sort_and_sync_tasks(
+                    tasks=list(current_tasks),
+                    silent=True,
+                    enrich_emojis=False,
+                )
+            else:
+                refresh_tasks(list(current_tasks))
             page.open(ft.SnackBar(ft.Text("Artikel aktualisiert.")))
 
         edit_field = ft.TextField(
@@ -336,12 +410,14 @@ def main(page: ft.Page):
             modal=True,
             title=ft.Text("Artikel bearbeiten"),
             content=edit_field,
+            on_dismiss=on_dialog_dismiss,
             actions_alignment=ft.MainAxisAlignment.END,
             actions=[
-                ft.TextButton("Abbrechen", on_click=lambda _: page.close(dialog)),
+                ft.TextButton("Abbrechen", on_click=close_dialog),
                 ft.ElevatedButton("Speichern", on_click=save_edit),
             ],
         )
+        is_editing_task = True
         page.open(dialog)
 
     def focus_task_input():
@@ -387,6 +463,7 @@ def main(page: ft.Page):
         )
 
     def refresh_tasks(tasks=None):
+        nonlocal last_sync_at
         task_list.current.controls.clear()
         if not todoist_config.is_complete:
             current_tasks.clear()
@@ -427,6 +504,7 @@ def main(page: ft.Page):
 
         if tasks is None:
             tasks = get_tasks(get_api(), todoist_config.shopping_task_id)
+            last_sync_at = monotonic()
         current_tasks[:] = tasks
         for task in tasks:
             category = categorize_item(task.content)
@@ -470,6 +548,12 @@ def main(page: ft.Page):
         rebuild_quick_add_bar()
         page.update()
 
+    def refresh_after_add():
+        if auto_sort_enabled:
+            sort_and_sync_tasks(tasks=None, silent=True, enrich_emojis=False)
+        else:
+            refresh_tasks()
+
     def add_quick_item(fav: QuickAddItem):
         if not ensure_configured():
             return
@@ -480,7 +564,7 @@ def main(page: ft.Page):
 
         text = format_item_for_list(fav, get_custom_emojis())
         add_task(get_api(), todoist_config.shopping_task_id, text)
-        refresh_tasks()
+        refresh_after_add()
         page.open(ft.SnackBar(ft.Text(f"{text} hinzugefügt.")))
 
     def select_suggestion(suggestion: str):
@@ -489,7 +573,7 @@ def main(page: ft.Page):
         add_task(get_api(), todoist_config.shopping_task_id, suggestion)
         task_input.current.value = ""
         clear_suggestions()
-        refresh_tasks()
+        refresh_after_add()
         focus_task_input()
 
     def on_input_change(e):
@@ -521,10 +605,11 @@ def main(page: ft.Page):
             add_task(get_api(), todoist_config.shopping_task_id, enriched_text)
             task_input.current.value = ""
             clear_suggestions()
-            refresh_tasks()
+            refresh_after_add()
         focus_task_input()
 
     def resync_tasks(e):
+        nonlocal last_sync_at
         if not ensure_configured():
             return
         try:
@@ -538,27 +623,57 @@ def main(page: ft.Page):
             page.open(ft.SnackBar(ft.Text(f"Fehler beim Neu laden: {error}")))
             return
 
+        last_sync_at = monotonic()
         refresh_tasks(tasks)
         load_shopping_task_meta()
         page.update()
         page.open(ft.SnackBar(ft.Text("Einkaufsliste aktualisiert.")))
 
-    def sort_items(e):
-        if not ensure_configured():
+    def auto_refresh_on_focus():
+        nonlocal last_sync_at, is_auto_refreshing
+        if not should_trigger_auto_refresh(
+            enabled=auto_refresh_enabled,
+            configured=todoist_config.is_complete,
+            busy=is_deleting_completed or is_auto_refreshing,
+            dialog_open=is_editing_task,
+            now=monotonic(),
+            last_sync_at=last_sync_at,
+        ):
             return
+        is_auto_refreshing = True
         try:
             tasks = get_tasks(
                 get_api(),
                 todoist_config.shopping_task_id,
                 raise_on_error=True,
             )
+            last_sync_at = monotonic()
+            refresh_tasks(tasks)
+            load_shopping_task_meta()
+            page.update()
         except Exception as error:
-            print(f"Error loading tasks for sorting: {error}")
-            page.open(ft.SnackBar(ft.Text(f"Fehler beim Laden der Aufgaben: {error}")))
-            return
+            print(f"Error auto-refreshing tasks: {error}")
+        finally:
+            is_auto_refreshing = False
+
+    def sort_and_sync_tasks(tasks=None, silent: bool = False, enrich_emojis: bool = True):
+        nonlocal last_sync_at
+        if tasks is None:
+            try:
+                tasks = get_tasks(
+                    get_api(),
+                    todoist_config.shopping_task_id,
+                    raise_on_error=True,
+                )
+            except Exception as error:
+                print(f"Error loading tasks for sorting: {error}")
+                page.open(ft.SnackBar(ft.Text(f"Fehler beim Laden der Aufgaben: {error}")))
+                return
+            last_sync_at = monotonic()
 
         if not tasks:
-            page.open(ft.SnackBar(ft.Text("Keine Artikel zum Sortieren vorhanden.")))
+            if not silent:
+                page.open(ft.SnackBar(ft.Text("Keine Artikel zum Sortieren vorhanden.")))
             return
 
         ordered_tasks = sort_tasks(
@@ -566,22 +681,24 @@ def main(page: ft.Page):
             key=lambda t: t.content,
             category_order=category_order,
         )
-        custom_emojis = get_custom_emojis()
         content_updates = {}
-        for task in ordered_tasks:
-            enriched = add_product_emoji(task.content, custom_emojis=custom_emojis)
-            if enriched != task.content:
-                content_updates[str(task.id)] = enriched
+        if enrich_emojis:
+            custom_emojis = get_custom_emojis()
+            for task in ordered_tasks:
+                enriched = add_product_emoji(task.content, custom_emojis=custom_emojis)
+                if enriched != task.content:
+                    content_updates[str(task.id)] = enriched
 
         try:
             reorder_tasks_in_todoist(
                 ordered_tasks,
-                content_updates=content_updates,
+                content_updates=content_updates or None,
                 api_token=todoist_config.api_token,
             )
         except Exception as error:
             print(f"Error reordering tasks: {error}")
             page.open(ft.SnackBar(ft.Text(f"Fehler beim Sortieren in Todoist: {error}")))
+            refresh_tasks(tasks)
             return
 
         for task in ordered_tasks:
@@ -590,11 +707,17 @@ def main(page: ft.Page):
                 task.content = content_updates[task_id]
 
         refresh_tasks(ordered_tasks)
-        if content_updates:
-            msg = f"{len(ordered_tasks)} Artikel sortiert ({len(content_updates)} Emojis ergänzt)."
-        else:
-            msg = f"{len(ordered_tasks)} Artikel in Todoist sortiert."
-        page.open(ft.SnackBar(ft.Text(msg)))
+        if not silent:
+            if content_updates:
+                msg = f"{len(ordered_tasks)} Artikel sortiert ({len(content_updates)} Emojis ergänzt)."
+            else:
+                msg = f"{len(ordered_tasks)} Artikel in Todoist sortiert."
+            page.open(ft.SnackBar(ft.Text(msg)))
+
+    def sort_items(e):
+        if not ensure_configured():
+            return
+        sort_and_sync_tasks(tasks=None, silent=False, enrich_emojis=True)
 
     def open_category_order_dialog(e):
         working_order = list(category_order)
@@ -1205,6 +1328,38 @@ def main(page: ft.Page):
         )
         page.open(about_dialog)
 
+    def checkbox_icon(enabled: bool):
+        return ft.Icons.CHECK_BOX if enabled else ft.Icons.CHECK_BOX_OUTLINE_BLANK
+
+    def toggle_auto_sort(e):
+        nonlocal auto_sort_enabled
+        auto_sort_enabled = not auto_sort_enabled
+        save_bool_pref(AUTO_SORT_STORAGE_KEY, auto_sort_enabled)
+        auto_sort_menu_item.icon = checkbox_icon(auto_sort_enabled)
+        page.update()
+        status = "aktiviert" if auto_sort_enabled else "deaktiviert"
+        page.open(ft.SnackBar(ft.Text(f"Automatisch sortieren {status}.")))
+
+    def toggle_auto_refresh(e):
+        nonlocal auto_refresh_enabled
+        auto_refresh_enabled = not auto_refresh_enabled
+        save_bool_pref(AUTO_REFRESH_STORAGE_KEY, auto_refresh_enabled)
+        auto_refresh_menu_item.icon = checkbox_icon(auto_refresh_enabled)
+        page.update()
+        status = "aktiviert" if auto_refresh_enabled else "deaktiviert"
+        page.open(ft.SnackBar(ft.Text(f"Automatisch aktualisieren {status}.")))
+
+    auto_sort_menu_item = ft.PopupMenuItem(
+        text="Automatisch sortieren",
+        icon=checkbox_icon(auto_sort_enabled),
+        on_click=toggle_auto_sort,
+    )
+    auto_refresh_menu_item = ft.PopupMenuItem(
+        text="Automatisch aktualisieren",
+        icon=checkbox_icon(auto_refresh_enabled),
+        on_click=toggle_auto_refresh,
+    )
+
     page.appbar = ft.AppBar(
         title=ft.Text("Einkaufsliste", ref=title_text),
         actions=[
@@ -1253,6 +1408,9 @@ def main(page: ft.Page):
                         on_click=confirm_delete_completed,
                     ),
                     ft.PopupMenuItem(),
+                    auto_sort_menu_item,
+                    auto_refresh_menu_item,
+                    ft.PopupMenuItem(),
                     ft.PopupMenuItem(
                         text=format_version_label(APP_VERSION),
                         icon=ft.Icons.INFO_OUTLINE,
@@ -1284,6 +1442,17 @@ def main(page: ft.Page):
         quick_add_row,
         ft.ListView(ref=task_list, expand=True, spacing=10, padding=20, auto_scroll=True),
     )
+
+    def on_lifecycle_change(e: ft.AppLifecycleStateChangeEvent):
+        if e.state == ft.AppLifecycleState.RESUME:
+            auto_refresh_on_focus()
+
+    def on_window_event(e: ft.WindowEvent):
+        if e.type == ft.WindowEventType.FOCUS:
+            auto_refresh_on_focus()
+
+    page.on_app_lifecycle_state_change = on_lifecycle_change
+    page.window.on_event = on_window_event
 
     refresh_tasks()
     load_shopping_task_meta()

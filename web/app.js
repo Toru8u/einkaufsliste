@@ -11,7 +11,9 @@ import {
   normalizeCategoryOrder,
   normalizeItemName,
   normalizeQuickAddItems,
+  parseBoolPref,
   prepareCatalog,
+  shouldTriggerAutoRefresh,
   sortShoppingListCandidates,
   sortTasks,
 } from "./logic.js";
@@ -25,6 +27,8 @@ const STORAGE_KEYS = {
   taskId: "einkaufsliste.shopping_task_id",
   categoryOrder: "einkaufsliste.category_order",
   quickAddItems: "einkaufsliste.quick_add_items",
+  autoSort: "einkaufsliste.auto_sort",
+  autoRefresh: "einkaufsliste.auto_refresh",
 };
 
 const MAX_SYNC_COMMANDS = 100;
@@ -43,6 +47,10 @@ const state = {
   editingFavoriteIndex: null,
   workingCategories: [],
   editingTask: null,
+  autoSort: false,
+  autoRefresh: false,
+  lastSyncAt: 0,
+  isAutoRefreshing: false,
   isDeletingCompleted: false,
   toastTimer: null,
 };
@@ -59,6 +67,8 @@ const el = {
   menuFavoritesBtn: document.getElementById("menuFavoritesBtn"),
   menuCategoriesBtn: document.getElementById("menuCategoriesBtn"),
   menuCleanupBtn: document.getElementById("menuCleanupBtn"),
+  menuAutoSortBtn: document.getElementById("menuAutoSortBtn"),
+  menuAutoRefreshBtn: document.getElementById("menuAutoRefreshBtn"),
   menuAboutBtn: document.getElementById("menuAboutBtn"),
   addForm: document.getElementById("addForm"),
   taskInput: document.getElementById("taskInput"),
@@ -472,23 +482,33 @@ async function loadShoppingTaskMeta() {
   }
 }
 
-async function refreshTasks({ showMessage = false } = {}) {
+function renderSettingsToggles() {
+  el.menuAutoSortBtn.setAttribute("aria-checked", String(state.autoSort));
+  el.menuAutoRefreshBtn.setAttribute("aria-checked", String(state.autoRefresh));
+}
+
+async function refreshTasks({ showMessage = false, silentErrors = false } = {}) {
   if (!isConfigured()) {
     state.tasks = [];
     renderTasks();
-    return;
+    return true;
   }
   try {
     const allTasks = await fetchPaginated("/tasks", state.token);
     state.tasks = allTasks
       .filter((t) => String(t.parent_id || "") === state.shoppingTaskId)
       .sort((a, b) => (a.order ?? a.child_order ?? 0) - (b.order ?? b.child_order ?? 0));
+    state.lastSyncAt = Date.now();
     renderTasks();
     if (showMessage) {
       showToast("Einkaufsliste aktualisiert.");
     }
+    return true;
   } catch (error) {
-    showToast(`Fehler beim Laden: ${error.message}`);
+    if (!silentErrors) {
+      showToast(`Fehler beim Laden: ${error.message}`);
+    }
+    return false;
   }
 }
 
@@ -514,7 +534,10 @@ async function addTaskText(content) {
         priority: 3,
       },
     });
-    await refreshTasks();
+    const loaded = await refreshTasks();
+    if (loaded && state.autoSort) {
+      await sortAndSyncTasks({ tasks: state.tasks, silent: true, enrichEmojis: false });
+    }
   } catch (error) {
     showToast(`Fehler beim Hinzufügen: ${error.message}`);
   }
@@ -592,7 +615,11 @@ async function saveEditedTask(event) {
     });
     task.content = newContent;
     el.editTaskDialog.close();
-    renderTasks();
+    if (state.autoSort) {
+      await sortAndSyncTasks({ tasks: state.tasks, silent: true, enrichEmojis: false });
+    } else {
+      renderTasks();
+    }
     showToast("Artikel aktualisiert.");
   } catch (error) {
     showToast(`Fehler beim Umbenennen: ${error.message}`);
@@ -616,33 +643,39 @@ async function deleteTask(task) {
   }
 }
 
-async function sortItems() {
-  if (!ensureConfigured()) {
-    return;
-  }
-  closeSettingsMenu();
+async function sortAndSyncTasks({ tasks = null, silent = false, enrichEmojis = true } = {}) {
   try {
-    await refreshTasks();
-    if (!state.tasks.length) {
-      showToast("Keine Artikel zum Sortieren vorhanden.");
+    if (tasks === null) {
+      const loaded = await refreshTasks({ silentErrors: silent });
+      if (!loaded) {
+        return;
+      }
+    }
+    const sourceTasks = tasks !== null ? tasks : state.tasks;
+    if (!sourceTasks.length) {
+      if (!silent) {
+        showToast("Keine Artikel zum Sortieren vorhanden.");
+      }
       return;
     }
 
-    const ordered = sortTasks(state.tasks, state.catalog, state.categoryOrder);
-    const customEmojis = getCustomEmojis();
+    const ordered = sortTasks(sourceTasks, state.catalog, state.categoryOrder);
     const commands = [];
     const contentUpdates = new Map();
 
-    for (const task of ordered) {
-      const enriched = addProductEmoji(task.content, state.catalog, customEmojis);
-      if (enriched !== task.content) {
-        const id = String(task.id);
-        contentUpdates.set(id, enriched);
-        commands.push({
-          type: "item_update",
-          uuid: randomUuid(),
-          args: { id, content: enriched },
-        });
+    if (enrichEmojis) {
+      const customEmojis = getCustomEmojis();
+      for (const task of ordered) {
+        const enriched = addProductEmoji(task.content, state.catalog, customEmojis);
+        if (enriched !== task.content) {
+          const id = String(task.id);
+          contentUpdates.set(id, enriched);
+          commands.push({
+            type: "item_update",
+            uuid: randomUuid(),
+            args: { id, content: enriched },
+          });
+        }
       }
     }
 
@@ -665,12 +698,46 @@ async function sortItems() {
     }));
     renderTasks();
 
-    const msg = contentUpdates.size
-      ? `${ordered.length} Artikel sortiert (${contentUpdates.size} Emojis ergänzt).`
-      : `${ordered.length} Artikel in Todoist sortiert.`;
-    showToast(msg);
+    if (!silent) {
+      const msg = contentUpdates.size
+        ? `${ordered.length} Artikel sortiert (${contentUpdates.size} Emojis ergänzt).`
+        : `${ordered.length} Artikel in Todoist sortiert.`;
+      showToast(msg);
+    }
   } catch (error) {
     showToast(`Fehler beim Sortieren: ${error.message}`);
+    renderTasks();
+  }
+}
+
+async function sortItems() {
+  if (!ensureConfigured()) {
+    return;
+  }
+  closeSettingsMenu();
+  await sortAndSyncTasks({ tasks: null, silent: false, enrichEmojis: true });
+}
+
+async function handleFocusRefresh() {
+  const shouldRefresh = shouldTriggerAutoRefresh({
+    enabled: state.autoRefresh,
+    configured: isConfigured(),
+    busy: state.isDeletingCompleted || state.isAutoRefreshing,
+    dialogOpen: Boolean(document.querySelector("dialog[open]")),
+    nowMs: Date.now(),
+    lastSyncMs: state.lastSyncAt,
+  });
+  if (!shouldRefresh) {
+    return;
+  }
+  state.isAutoRefreshing = true;
+  try {
+    await Promise.all([
+      loadShoppingTaskMeta(),
+      refreshTasks({ silentErrors: true }),
+    ]);
+  } finally {
+    state.isAutoRefreshing = false;
   }
 }
 
@@ -1144,7 +1211,30 @@ function wireEvents() {
   el.menuFavoritesBtn.addEventListener("click", openFavoritesDialog);
   el.menuCategoriesBtn.addEventListener("click", openCategoriesDialog);
   el.menuCleanupBtn.addEventListener("click", openCleanupDialog);
+  el.menuAutoSortBtn.addEventListener("click", () => {
+    state.autoSort = !state.autoSort;
+    writeJsonStorage(STORAGE_KEYS.autoSort, state.autoSort);
+    renderSettingsToggles();
+    showToast(
+      `Automatisch sortieren ${state.autoSort ? "aktiviert" : "deaktiviert"}.`
+    );
+  });
+  el.menuAutoRefreshBtn.addEventListener("click", () => {
+    state.autoRefresh = !state.autoRefresh;
+    writeJsonStorage(STORAGE_KEYS.autoRefresh, state.autoRefresh);
+    renderSettingsToggles();
+    showToast(
+      `Automatisch aktualisieren ${state.autoRefresh ? "aktiviert" : "deaktiviert"}.`
+    );
+  });
   el.menuAboutBtn.addEventListener("click", () => openDialog(el.aboutDialog));
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      handleFocusRefresh();
+    }
+  });
+  window.addEventListener("focus", handleFocusRefresh);
 
   el.addForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1249,6 +1339,9 @@ async function init() {
     readJsonStorage(STORAGE_KEYS.quickAddItems),
     state.catalog
   );
+  state.autoSort = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoSort), false);
+  state.autoRefresh = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoRefresh), false);
+  renderSettingsToggles();
 
   renderTasks();
   await loadShoppingTaskMeta();

@@ -23,6 +23,7 @@ exclude = [
     "LICENSE",
     "README.md",
     "test_app_version.py",
+    "test_auto_actions.py",
     "test_categorizer.py",
     "test_emoji_enricher.py",
     "test_quantity.py",
