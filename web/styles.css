@@ -311,6 +311,41 @@ body {
   word-break: break-all;
 }
 
+.meal-desc.is-clamped {
+  -webkit-line-clamp: 3;
+}
+
+.recipe-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.recipe-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--border));
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.recipe-link-btn:hover {
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
+}
+
 .priority-picker {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

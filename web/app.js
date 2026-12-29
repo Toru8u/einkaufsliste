@@ -3,20 +3,26 @@ import {
   addProductEmoji,
   buildCustomEmojiMap,
   buildHaushaltTaskPayload,
+  buildMealTaskPayload,
   buildShoppingDueUpdatePayload,
   categorizeItem,
   chipLabel,
   computeQuickDateString,
   extractDueEditorValues,
+  extractMealDescriptionParts,
   filterCandidates,
+  filterEssensplanTasks,
   filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
   formatItemForList,
   getAutocompleteSuggestions,
+  getEssensplanFilterCounts,
   getHaushaltFilterCounts,
   getPriorityMeta,
   getTaskDueInfo,
+  getUpcomingDays,
+  groupEssensplanTasks,
   groupHaushaltTasks,
   hasEmoji,
   incrementItemQuantity,
@@ -36,7 +42,7 @@ import {
   sortCandidatesForRole,
   sortHaushaltTasks,
   sortTasks,
-} from "./logic.js?v=9";
+} from "./logic.js?v=10";
 import {
   closeTask,
   createTask,
@@ -50,7 +56,7 @@ import {
   reopenTask,
   syncCommands,
   updateTask,
-} from "./todoist-api.js?v=9";
+} from "./todoist-api.js?v=10";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
@@ -127,6 +133,11 @@ const state = {
   haushaltEditingTask: null,
   haushaltInitialDueSig: "",
   haushaltPriority: 1,
+  essensplanFilter: "all",
+  planningMealTask: null,
+  mealDialogMode: "create",
+  mealEditingTask: null,
+  mealInitialDueSig: "",
 };
 
 const el = {
@@ -153,6 +164,7 @@ const el = {
   suggestionsRow: document.getElementById("suggestionsRow"),
   quickAddRow: document.getElementById("quickAddRow"),
   haushaltFilterRow: document.getElementById("haushaltFilterRow"),
+  essensplanFilterRow: document.getElementById("essensplanFilterRow"),
   emptyState: document.getElementById("emptyState"),
   emptyIcon: document.getElementById("emptyIcon"),
   emptyTitle: document.getElementById("emptyTitle"),
@@ -248,6 +260,27 @@ const el = {
   haushaltDueHint: document.getElementById("haushaltDueHint"),
   haushaltFormError: document.getElementById("haushaltFormError"),
   saveHaushaltTaskBtn: document.getElementById("saveHaushaltTaskBtn"),
+
+  mealPlanDialog: document.getElementById("mealPlanDialog"),
+  mealPlanForm: document.getElementById("mealPlanForm"),
+  mealPlanTaskTitle: document.getElementById("mealPlanTaskTitle"),
+  mealPlanDaysRow: document.getElementById("mealPlanDaysRow"),
+  mealPlanDateInput: document.getElementById("mealPlanDateInput"),
+  mealPlanTimeInput: document.getElementById("mealPlanTimeInput"),
+  clearMealPlanTimeBtn: document.getElementById("clearMealPlanTimeBtn"),
+  saveMealPlanBtn: document.getElementById("saveMealPlanBtn"),
+
+  mealTaskDialog: document.getElementById("mealTaskDialog"),
+  mealTaskDialogTitle: document.getElementById("mealTaskDialogTitle"),
+  mealTaskForm: document.getElementById("mealTaskForm"),
+  mealTitleInput: document.getElementById("mealTitleInput"),
+  mealDialogDaysRow: document.getElementById("mealDialogDaysRow"),
+  mealDateInput: document.getElementById("mealDateInput"),
+  mealTimeInput: document.getElementById("mealTimeInput"),
+  clearMealTimeBtn: document.getElementById("clearMealTimeBtn"),
+  mealDescInput: document.getElementById("mealDescInput"),
+  mealFormError: document.getElementById("mealFormError"),
+  saveMealTaskBtn: document.getElementById("saveMealTaskBtn"),
 
   editTaskDialog: document.getElementById("editTaskDialog"),
   editTaskDialogTitle: document.getElementById("editTaskDialogTitle"),
@@ -398,6 +431,27 @@ function getHeaderSubtitleForTab(tab) {
     }
     return parts.join(" · ");
   }
+  if (tab === "essensplan") {
+    const meals = state.tasksByTab.essensplan || [];
+    if (!meals.length && !completedCount) {
+      return "Todoist Essensplan";
+    }
+    const todayMeals = meals.filter((m) => getTaskDueInfo(m.due).dayDiff === 0);
+    if (todayMeals.length) {
+      const extra = todayMeals.length > 1 ? ` (+${todayMeals.length - 1})` : "";
+      return `Heute: ${todayMeals[0].content}${extra}`;
+    }
+    const counts = getEssensplanFilterCounts(meals);
+    const plannedCount = counts.all - counts.ideas;
+    const parts = [];
+    if (plannedCount > 0) {
+      parts.push(`${plannedCount} geplant`);
+    }
+    if (counts.ideas > 0) {
+      parts.push(counts.ideas === 1 ? "1 Idee" : `${counts.ideas} Ideen`);
+    }
+    return parts.join(" · ") || "Todoist Essensplan";
+  }
   if (openCount === 0 && completedCount === 0) {
     return `Todoist ${LIST_ROLES[tab].label}`;
   }
@@ -408,6 +462,7 @@ function updateHeaderAndChrome() {
   const tab = state.activeTab;
   const isShopping = tab === "shopping";
   const isHaushalt = tab === "haushalt";
+  const isEssensplan = tab === "essensplan";
   const linked = isTabLinked(tab);
 
   el.listTitle.textContent = getHeaderTitleForTab(tab);
@@ -449,9 +504,13 @@ function updateHeaderAndChrome() {
   }
 
   el.addForm.hidden = !linked;
-  el.addWithDetailsBtn.hidden = !(isHaushalt && linked);
+  el.addWithDetailsBtn.hidden = !((isHaushalt || isEssensplan) && linked);
+  el.addWithDetailsBtn.title = isEssensplan
+    ? "Gericht mit Tag, Zutaten & Rezept-Link anlegen"
+    : "Mit Datum, Priorität & Notiz anlegen";
   el.quickAddRow.hidden = !(isShopping && linked);
   el.haushaltFilterRow.hidden = !(isHaushalt && linked);
+  el.essensplanFilterRow.hidden = !(isEssensplan && linked);
   if (!isShopping || !linked) {
     el.suggestionsRow.hidden = true;
   }
@@ -708,7 +767,7 @@ function renderCompletedSection(tab) {
   el.completedSection.hidden = false;
 }
 
-function renderLinkedDescription(container, text, taskId) {
+function renderLinkedDescription(container, text, taskId, extraClass = "") {
   const clean = String(text || "").trim();
   if (!clean) {
     return;
@@ -716,7 +775,7 @@ function renderLinkedDescription(container, text, taskId) {
   const elDesc = document.createElement("div");
   const isExpanded = state.expandedDescIds.has(String(taskId));
   const shouldClamp = !isExpanded && (clean.length > 100 || clean.includes("\n"));
-  elDesc.className = `task-desc${shouldClamp ? " is-clamped" : ""}`;
+  elDesc.className = `task-desc${extraClass ? ` ${extraClass}` : ""}${shouldClamp ? " is-clamped" : ""}`;
   elDesc.title = isExpanded ? "Tippen zum Einklappen" : "Tippen zum Anzeigen";
 
   const tokens = parseTextWithLinks(clean);
@@ -902,6 +961,164 @@ function renderHaushaltTasks(allHaushaltTasks) {
   }
 }
 
+const ESSENSPLAN_FILTER_DEFS = [
+  { id: "all", label: "Alle" },
+  { id: "week", label: "Diese Woche" },
+  { id: "ideas", label: "Ideen" },
+  { id: "recipes", label: "Mit Link" },
+];
+
+function renderEssensplanFilterBar() {
+  if (state.activeTab !== "essensplan" || !isTabLinked("essensplan")) {
+    el.essensplanFilterRow.innerHTML = "";
+    return;
+  }
+  const counts = getEssensplanFilterCounts(state.tasksByTab.essensplan);
+  el.essensplanFilterRow.innerHTML = "";
+
+  for (const def of ESSENSPLAN_FILTER_DEFS) {
+    const count = counts[def.id] || 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.setAttribute("aria-pressed", String(state.essensplanFilter === def.id));
+    btn.textContent = `${def.label} (${count})`;
+    btn.addEventListener("click", () => {
+      state.essensplanFilter = def.id;
+      renderActiveView();
+    });
+    el.essensplanFilterRow.appendChild(btn);
+  }
+}
+
+function buildEssensplanTaskCard(task, groupId) {
+  const { links, textWithoutBareLinks } = extractMealDescriptionParts(task.description);
+  const dueInfo = getTaskDueInfo(task.due);
+
+  const li = document.createElement("li");
+  li.className = "task-card";
+
+  const checkBtn = document.createElement("button");
+  checkBtn.type = "button";
+  checkBtn.className = "check-btn";
+  checkBtn.title = "Abhaken";
+  checkBtn.setAttribute("aria-label", `Abhaken: ${task.content}`);
+  checkBtn.textContent = "✓";
+  checkBtn.addEventListener("click", () => handleCompleteTask(task, "essensplan"));
+
+  const main = document.createElement("div");
+  main.className = "task-main";
+
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = task.content;
+  main.appendChild(title);
+
+  if (groupId === "overdue") {
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    const dueBadge = document.createElement("span");
+    dueBadge.className = "task-due-badge is-overdue";
+    dueBadge.textContent = formatDueBadge(task.due);
+    meta.appendChild(dueBadge);
+    main.appendChild(meta);
+  } else if (dueInfo.hasTime && dueInfo.dateObj) {
+    const hh = String(dueInfo.dateObj.getHours()).padStart(2, "0");
+    const mm = String(dueInfo.dateObj.getMinutes()).padStart(2, "0");
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    const timeBadge = document.createElement("span");
+    timeBadge.className = `task-due-badge${dueInfo.dayDiff === 0 ? " is-today" : " is-upcoming"}`;
+    timeBadge.textContent = `🕐 ${hh}:${mm}`;
+    meta.appendChild(timeBadge);
+    main.appendChild(meta);
+  }
+
+  if (textWithoutBareLinks) {
+    renderLinkedDescription(main, textWithoutBareLinks, task.id, "meal-desc");
+  }
+
+  if (links.length) {
+    const linksWrap = document.createElement("div");
+    linksWrap.className = "recipe-links";
+    for (const link of links) {
+      const a = document.createElement("a");
+      a.className = "recipe-link-btn";
+      a.href = link.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = `🔗 ${link.label} ↗`;
+      a.addEventListener("click", (event) => event.stopPropagation());
+      linksWrap.appendChild(a);
+    }
+    main.appendChild(linksWrap);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "task-actions";
+
+  const planBtn = document.createElement("button");
+  planBtn.type = "button";
+  planBtn.className = "icon-btn";
+  planBtn.title = "Tag einplanen";
+  planBtn.setAttribute("aria-label", `Einplanen: ${task.content}`);
+  planBtn.textContent = "📅";
+  planBtn.addEventListener("click", () => openMealPlanDialog(task));
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "icon-btn";
+  editBtn.title = "Bearbeiten";
+  editBtn.setAttribute("aria-label", `Bearbeiten: ${task.content}`);
+  editBtn.textContent = "✎";
+  editBtn.addEventListener("click", () => openMealTaskDialog(task));
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "icon-btn";
+  delBtn.title = "Endgültig entfernen";
+  delBtn.setAttribute("aria-label", `Entfernen: ${task.content}`);
+  delBtn.textContent = "🗑";
+  delBtn.addEventListener("click", () => handleDeleteTask(task, "essensplan"));
+
+  actions.append(planBtn, editBtn, delBtn);
+  li.append(checkBtn, main, actions);
+  return li;
+}
+
+function renderEssensplanTasks(allMeals) {
+  const filtered = filterEssensplanTasks(allMeals, state.essensplanFilter);
+  if (!filtered.length) {
+    const emptyHint = document.createElement("li");
+    emptyHint.className = "hint";
+    emptyHint.style.textAlign = "center";
+    emptyHint.style.padding = "18px 8px";
+    emptyHint.textContent =
+      state.essensplanFilter === "all"
+        ? "Noch keine Gerichte im Essensplan."
+        : "Keine Gerichte in diesem Filter.";
+    el.taskList.appendChild(emptyHint);
+    return;
+  }
+
+  const groups = groupEssensplanTasks(filtered);
+  for (const group of groups) {
+    const header = document.createElement("li");
+    header.className = `task-group-header is-${group.tone}`;
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = group.label;
+    const countSpan = document.createElement("span");
+    countSpan.className = "task-group-count";
+    countSpan.textContent = String(group.tasks.length);
+    header.append(labelSpan, countSpan);
+    el.taskList.appendChild(header);
+
+    for (const task of group.tasks) {
+      el.taskList.appendChild(buildEssensplanTaskCard(task, group.id));
+    }
+  }
+}
+
 function renderActiveView() {
   updateHeaderAndChrome();
   el.taskList.innerHTML = "";
@@ -910,6 +1127,7 @@ function renderActiveView() {
   const showingEmpty = renderEmptyState();
   renderQuickAddBar();
   renderHaushaltFilterBar();
+  renderEssensplanFilterBar();
 
   if (showingEmpty) {
     el.completedSection.hidden = true;
@@ -919,15 +1137,14 @@ function renderActiveView() {
   const tasks = getActiveTasks();
   if (tab === "haushalt") {
     renderHaushaltTasks(tasks);
+  } else if (tab === "essensplan") {
+    renderEssensplanTasks(tasks);
   } else if (!tasks.length) {
     const emptyHint = document.createElement("li");
     emptyHint.className = "hint";
     emptyHint.style.textAlign = "center";
     emptyHint.style.padding = "18px 8px";
-    emptyHint.textContent =
-      tab === "shopping"
-        ? "Keine offenen Artikel auf dieser Einkaufsliste."
-        : "Noch keine Gerichte im Essensplan.";
+    emptyHint.textContent = "Keine offenen Artikel auf dieser Einkaufsliste.";
     el.taskList.appendChild(emptyHint);
   } else {
     for (const task of tasks) {
@@ -2544,6 +2761,232 @@ async function saveHaushaltTaskForm(event) {
   }
 }
 
+function renderMealDayChips(container, { onSelectDay, onClear, selectedDate = "" }) {
+  container.innerHTML = "";
+  const days = getUpcomingDays(7);
+  for (const day of days) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.textContent = day.chipLabel;
+    if (selectedDate && selectedDate === day.date) {
+      btn.setAttribute("aria-pressed", "true");
+    }
+    btn.addEventListener("click", () => onSelectDay(day));
+    container.appendChild(btn);
+  }
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "chip";
+  clearBtn.textContent = onClear.label;
+  if (!selectedDate) {
+    clearBtn.setAttribute("aria-pressed", "true");
+  }
+  clearBtn.addEventListener("click", onClear.handler);
+  container.appendChild(clearBtn);
+}
+
+function openMealPlanDialog(task) {
+  if (!ensureConfigured("essensplan")) {
+    return;
+  }
+  state.planningMealTask = task;
+  el.mealPlanTaskTitle.textContent = task.content;
+  const dueVals = extractDueEditorValues(task.due);
+  el.mealPlanDateInput.value = dueVals.date;
+  el.mealPlanTimeInput.value = dueVals.time;
+
+  renderMealDayChips(el.mealPlanDaysRow, {
+    selectedDate: dueVals.date,
+    onSelectDay: (day) => {
+      const time = el.mealPlanTimeInput.value.trim();
+      const payload = buildShoppingDueUpdatePayload({
+        date: day.date,
+        time,
+        recurrence: "none",
+      });
+      applyMealPlanPayload(
+        payload,
+        `Geplant für ${day.chipLabel}${time ? ` um ${time}` : ""}.`
+      );
+    },
+    onClear: {
+      label: "Als Idee (kein Datum)",
+      handler: () => {
+        applyMealPlanPayload({ due_string: "no date" }, "Als Idee gespeichert.");
+      },
+    },
+  });
+
+  openDialog(el.mealPlanDialog);
+}
+
+async function applyMealPlanPayload(payload, toastText) {
+  const task = state.planningMealTask;
+  if (!task || !ensureConfigured("essensplan")) {
+    return;
+  }
+  el.saveMealPlanBtn.disabled = true;
+  for (const btn of el.mealPlanDaysRow.querySelectorAll("button")) {
+    btn.disabled = true;
+  }
+  try {
+    const updated = await updateTask(task.id, payload, state.token);
+    if (updated && typeof updated === "object") {
+      replaceTaskInState(updated);
+    } else {
+      await refreshAllData({ includeCompleted: false });
+    }
+    el.mealPlanDialog.close();
+    renderActiveView();
+    showToast(toastText);
+  } catch (error) {
+    showToast(`Fehler beim Einplanen: ${error.message}`);
+  } finally {
+    el.saveMealPlanBtn.disabled = false;
+    for (const btn of el.mealPlanDaysRow.querySelectorAll("button")) {
+      btn.disabled = false;
+    }
+  }
+}
+
+async function saveMealPlanForm(event) {
+  event.preventDefault();
+  const date = el.mealPlanDateInput.value.trim();
+  const time = el.mealPlanTimeInput.value.trim();
+  const payload = buildShoppingDueUpdatePayload({ date, time, recurrence: "none" });
+  await applyMealPlanPayload(
+    payload,
+    date ? "Gericht eingeplant." : "Als Idee gespeichert."
+  );
+}
+
+function refreshMealDialogDaySelection() {
+  renderMealDayChips(el.mealDialogDaysRow, {
+    selectedDate: el.mealDateInput.value.trim(),
+    onSelectDay: (day) => {
+      el.mealDateInput.value = day.date;
+      refreshMealDialogDaySelection();
+    },
+    onClear: {
+      label: "Ungeplant",
+      handler: () => {
+        el.mealDateInput.value = "";
+        el.mealTimeInput.value = "";
+        refreshMealDialogDaySelection();
+      },
+    },
+  });
+}
+
+function openMealTaskDialog(task = null, prefillTitle = "") {
+  if (!ensureConfigured("essensplan")) {
+    return;
+  }
+  el.mealFormError.hidden = true;
+  el.mealFormError.textContent = "";
+
+  if (task) {
+    state.mealDialogMode = "edit";
+    state.mealEditingTask = task;
+    el.mealTaskDialogTitle.textContent = "Gericht bearbeiten";
+    el.mealTitleInput.value = task.content || "";
+    el.mealDescInput.value = task.description || "";
+    const dueVals = extractDueEditorValues(task.due);
+    el.mealDateInput.value = dueVals.date;
+    el.mealTimeInput.value = dueVals.time;
+    state.mealInitialDueSig = JSON.stringify({
+      date: dueVals.date,
+      time: dueVals.time,
+    });
+  } else {
+    state.mealDialogMode = "create";
+    state.mealEditingTask = null;
+    el.mealTaskDialogTitle.textContent = "Gericht anlegen";
+    el.mealTitleInput.value = prefillTitle;
+    el.mealDescInput.value = "";
+    el.mealDateInput.value = "";
+    el.mealTimeInput.value = "";
+    state.mealInitialDueSig = "";
+  }
+
+  refreshMealDialogDaySelection();
+  openDialog(el.mealTaskDialog);
+  el.mealTitleInput.focus();
+}
+
+async function saveMealTaskForm(event) {
+  event.preventDefault();
+  if (!ensureConfigured("essensplan")) {
+    return;
+  }
+  const content = el.mealTitleInput.value.trim();
+  if (!content) {
+    el.mealFormError.textContent = "Bitte ein Gericht eingeben.";
+    el.mealFormError.hidden = false;
+    el.mealTitleInput.focus();
+    return;
+  }
+
+  const description = el.mealDescInput.value;
+  const date = el.mealDateInput.value.trim();
+  const time = el.mealTimeInput.value.trim();
+  const currentDueSig = JSON.stringify({ date, time });
+  const isCreate = state.mealDialogMode === "create";
+  const dueChanged = !isCreate && currentDueSig !== state.mealInitialDueSig;
+
+  const payload = buildMealTaskPayload({
+    content,
+    description,
+    date,
+    time,
+    dueChanged,
+    isCreate,
+  });
+
+  el.saveMealTaskBtn.disabled = true;
+  try {
+    if (isCreate) {
+      const created = await createTask(
+        {
+          content: payload.content,
+          parentId: state.listIds.essensplan,
+          description: payload.description,
+          priority: payload.priority,
+          dueString: payload.due_string,
+          dueDate: payload.due_date,
+          dueDatetime: payload.due_datetime,
+        },
+        state.token
+      );
+      if (created && typeof created === "object") {
+        replaceTaskInState(created);
+      } else {
+        await refreshAllData({ includeCompleted: false });
+      }
+      el.taskInput.value = "";
+      el.mealTaskDialog.close();
+      renderActiveView();
+      showToast("Gericht hinzugefügt.");
+    } else {
+      const updated = await updateTask(state.mealEditingTask.id, payload, state.token);
+      if (updated && typeof updated === "object") {
+        replaceTaskInState(updated);
+      } else {
+        await refreshAllData({ includeCompleted: false });
+      }
+      el.mealTaskDialog.close();
+      renderActiveView();
+      showToast("Gericht aktualisiert.");
+    }
+  } catch (error) {
+    el.mealFormError.textContent = `Fehler beim Speichern: ${error.message}`;
+    el.mealFormError.hidden = false;
+  } finally {
+    el.saveMealTaskBtn.disabled = false;
+  }
+}
+
 async function applyShoppingDuePayload(payload, successToast) {
   el.saveShoppingDateBtn.disabled = true;
   el.clearShoppingDateBtn.disabled = true;
@@ -2649,7 +3092,12 @@ function wireEvents() {
   }
 
   el.addWithDetailsBtn.addEventListener("click", () => {
-    openHaushaltTaskDialog(null, el.taskInput.value.trim());
+    const prefill = el.taskInput.value.trim();
+    if (state.activeTab === "essensplan") {
+      openMealTaskDialog(null, prefill);
+    } else {
+      openHaushaltTaskDialog(null, prefill);
+    }
   });
 
   el.rescheduleForm.addEventListener("submit", saveRescheduleForm);
@@ -2692,6 +3140,29 @@ function wireEvents() {
   }
   el.haushaltTaskDialog.addEventListener("close", () => {
     state.haushaltEditingTask = null;
+  });
+
+  el.mealPlanForm.addEventListener("submit", saveMealPlanForm);
+  el.clearMealPlanTimeBtn.addEventListener("click", () => {
+    el.mealPlanTimeInput.value = "";
+  });
+  el.mealPlanDialog.addEventListener("close", () => {
+    state.planningMealTask = null;
+  });
+
+  el.mealTaskForm.addEventListener("submit", saveMealTaskForm);
+  el.mealTitleInput.addEventListener("input", () => {
+    if (!el.mealFormError.hidden) {
+      el.mealFormError.hidden = true;
+      el.mealFormError.textContent = "";
+    }
+  });
+  el.mealDateInput.addEventListener("input", refreshMealDialogDaySelection);
+  el.clearMealTimeBtn.addEventListener("click", () => {
+    el.mealTimeInput.value = "";
+  });
+  el.mealTaskDialog.addEventListener("close", () => {
+    state.mealEditingTask = null;
   });
 
   el.forceUpdateBtn.addEventListener("click", forceAppUpdate);
@@ -2862,7 +3333,7 @@ async function init() {
 
   registerServiceWorker();
 
-  const response = await fetch("./catalog.json?v=9", { cache: "no-store" });
+  const response = await fetch("./catalog.json?v=10", { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Katalog konnte nicht geladen werden.");
   }

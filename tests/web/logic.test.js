@@ -8,15 +8,21 @@ import {
   CONFIG_END_MARKER,
   CONFIG_START_MARKER,
   buildHaushaltTaskPayload,
+  buildMealTaskPayload,
   buildShoppingDueUpdatePayload,
   computeQuickDateString,
   extractDueEditorValues,
+  extractMealDescriptionParts,
+  filterEssensplanTasks,
   filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
+  getEssensplanFilterCounts,
   getHaushaltFilterCounts,
   getPriorityMeta,
   getTaskDueInfo,
+  getUpcomingDays,
+  groupEssensplanTasks,
   groupHaushaltTasks,
   hasExplicitQuantity,
   mergeConfigIntoDescription,
@@ -506,6 +512,151 @@ describe("description link parsing and haushalt payloads", () => {
         content: "Neu ohne Datum",
         description: "",
         priority: 1,
+      }
+    );
+  });
+});
+
+describe("essensplan description links, upcoming days, grouping, filtering, and payloads", () => {
+  it("extracts bare recipe URLs and markdown links without duplicating link lines", () => {
+    const bareUrl = extractMealDescriptionParts(
+      "https://www.bosch-home.com/de/rezepte/pizza"
+    );
+    assert.equal(bareUrl.textWithoutBareLinks, "");
+    assert.deepEqual(bareUrl.links, [
+      {
+        label: "Rezept (bosch-home.com)",
+        href: "https://www.bosch-home.com/de/rezepte/pizza",
+        shortHost: "bosch-home.com",
+      },
+    ]);
+
+    const raclette = extractMealDescriptionParts("🥩 600g 🐔 🐮 🐷\nKäse & Kartoffeln");
+    assert.deepEqual(raclette.links, []);
+    assert.equal(raclette.textWithoutBareLinks, "🥩 600g 🐔 🐮 🐷\nKäse & Kartoffeln");
+
+    const mixed = extractMealDescriptionParts(
+      "Zutaten: Vollkornmehl\n\n[Cookit Pizza](https://www.bosch-home.com/pizza)\n\nExtra Basilikum"
+    );
+    assert.equal(mixed.textWithoutBareLinks, "Zutaten: Vollkornmehl\n\nExtra Basilikum");
+    assert.deepEqual(mixed.links, [
+      {
+        label: "Cookit Pizza",
+        href: "https://www.bosch-home.com/pizza",
+        shortHost: "bosch-home.com",
+      },
+    ]);
+  });
+
+  it("generates 7 consecutive upcoming day descriptors", () => {
+    const now = new Date(2026, 11, 29, 10, 0, 0); // Tue 29.12.2026
+    const days = getUpcomingDays(7, now);
+    assert.equal(days.length, 7);
+    assert.equal(days[0].date, "2026-12-29");
+    assert.equal(days[0].chipLabel, "Heute");
+    assert.equal(days[1].date, "2026-12-30");
+    assert.equal(days[1].chipLabel, "Morgen");
+    assert.equal(days[2].date, "2026-12-31");
+    assert.ok(days[2].chipLabel.includes("31.12."));
+    assert.equal(days[6].date, "2027-01-04");
+  });
+
+  it("groups, filters, and counts essensplan meals accurately", () => {
+    const now = new Date(2026, 11, 29, 10, 0, 0);
+    const meals = [
+      { id: "idea1", content: "Birchermüsli", description: "Bircher Müsli mit Birne", due: null },
+      { id: "old1", content: "Suppe", description: "", due: { date: "2026-12-28" } },
+      {
+        id: "today1",
+        content: "🍕 Pizza mit Vollkornmehl",
+        description: "https://www.bosch-home.com/pizza",
+        due: { date: "2026-12-29" },
+      },
+      {
+        id: "thu1",
+        content: "🎆 Raclette",
+        description: "🥩 600g 🐔 🐮 🐷",
+        due: { date: "2026-12-31" },
+      },
+      {
+        id: "later1",
+        content: "Lasagne",
+        description: "[Rezept](https://example.com/lasagne)",
+        due: { date: "2027-01-10" },
+      },
+    ];
+
+    assert.deepEqual(getEssensplanFilterCounts(meals, now), {
+      all: 5,
+      week: 2,
+      ideas: 1,
+      recipes: 2,
+    });
+
+    assert.deepEqual(
+      filterEssensplanTasks(meals, "week", now).map((t) => t.id),
+      ["today1", "thu1"]
+    );
+    assert.deepEqual(
+      filterEssensplanTasks(meals, "ideas", now).map((t) => t.id),
+      ["idea1"]
+    );
+    assert.deepEqual(
+      filterEssensplanTasks(meals, "recipes", now).map((t) => t.id),
+      ["today1", "later1"]
+    );
+
+    const groups = groupEssensplanTasks(meals, now);
+    assert.deepEqual(
+      groups.map((g) => g.id),
+      ["overdue", "day-2026-12-29", "day-2026-12-31", "day-2027-01-10", "ideas"]
+    );
+    assert.equal(groups[0].label, "Vergangen");
+    assert.ok(groups[1].label.startsWith("Heute · "));
+    assert.equal(groups[4].label, "💡 Ideen & Ungeplant");
+  });
+
+  it("builds meal payloads cleanly for create and edit", () => {
+    assert.deepEqual(
+      buildMealTaskPayload({
+        content: "Pasta",
+        description: "Mit Pesto",
+        date: "",
+        isCreate: true,
+      }),
+      {
+        content: "Pasta",
+        description: "Mit Pesto",
+        priority: 1,
+      }
+    );
+
+    assert.deepEqual(
+      buildMealTaskPayload({
+        content: "Pasta",
+        description: "Mit Pesto",
+        date: "2026-12-31",
+        dueChanged: false,
+        isCreate: false,
+      }),
+      {
+        content: "Pasta",
+        description: "Mit Pesto",
+      }
+    );
+
+    assert.deepEqual(
+      buildMealTaskPayload({
+        content: "Pasta",
+        description: "Mit Pesto",
+        date: "2026-12-31",
+        dueChanged: true,
+        isCreate: false,
+      }),
+      {
+        content: "Pasta",
+        description: "Mit Pesto",
+        due_date: "2026-12-31",
       }
     );
   });

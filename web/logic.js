@@ -1192,3 +1192,277 @@ export function buildHaushaltTaskPayload({
 
   return payload;
 }
+
+function getShortHostname(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
+}
+
+export function extractMealDescriptionParts(description) {
+  const raw = typeof description === "string" ? description : "";
+  if (!raw.trim()) {
+    return { links: [], textWithoutBareLinks: "" };
+  }
+
+  const allTokens = parseTextWithLinks(raw);
+  const links = [];
+  const seenHrefs = new Set();
+
+  for (const token of allTokens) {
+    if (token.type !== "link") {
+      continue;
+    }
+    if (seenHrefs.has(token.href)) {
+      continue;
+    }
+    seenHrefs.add(token.href);
+    const shortHost = getShortHostname(token.href);
+    const isCustomLabel = token.label !== token.href;
+    const label = isCustomLabel
+      ? token.label
+      : shortHost
+        ? `Rezept (${shortHost})`
+        : "Rezept öffnen";
+    links.push({ label, href: token.href, shortHost });
+  }
+
+  const keptLines = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      keptLines.push("");
+      continue;
+    }
+    const lineTokens = parseTextWithLinks(trimmed);
+    const nonWhitespaceTokens = lineTokens.filter(
+      (t) => t.type === "link" || t.value.trim() !== ""
+    );
+    const isBareLinkLine =
+      nonWhitespaceTokens.length === 1 && nonWhitespaceTokens[0].type === "link";
+    if (!isBareLinkLine) {
+      keptLines.push(line.trimEnd());
+    }
+  }
+
+  const textWithoutBareLinks = keptLines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return { links, textWithoutBareLinks };
+}
+
+export function getUpcomingDays(count = 7, now = new Date()) {
+  const result = [];
+  const total = Math.max(1, count);
+  for (let i = 0; i < total; i += 1) {
+    const dateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const date = toLocalDateInputValue(dateObj);
+    const dayMonth = dateObj.toLocaleDateString("de-DE", {
+      day: "2-digit",
+      month: "2-digit",
+    });
+    const shortWeekday = dateObj
+      .toLocaleDateString("de-DE", { weekday: "short" })
+      .replace(/\.$/, "");
+    const longWeekday = dateObj.toLocaleDateString("de-DE", { weekday: "long" });
+
+    const chipLabel =
+      i === 0 ? "Heute" : i === 1 ? "Morgen" : `${shortWeekday} ${dayMonth}`;
+    const headerLabel =
+      i === 0
+        ? `Heute · ${longWeekday}, ${dayMonth}`
+        : i === 1
+          ? `Morgen · ${longWeekday}, ${dayMonth}`
+          : `${longWeekday}, ${dayMonth}`;
+
+    result.push({
+      date,
+      dayDiff: i,
+      chipLabel,
+      headerLabel,
+    });
+  }
+  return result;
+}
+
+export function filterEssensplanTasks(tasks, filter = "all", now = new Date()) {
+  const list = tasks || [];
+  if (filter === "all") {
+    return [...list];
+  }
+  return list.filter((task) => {
+    const info = getTaskDueInfo(task?.due, now);
+    if (filter === "week") {
+      return info.dayDiff !== null && info.dayDiff >= 0 && info.dayDiff <= 6;
+    }
+    if (filter === "ideas") {
+      return info.bucket === "none";
+    }
+    if (filter === "recipes") {
+      return extractMealDescriptionParts(task?.description).links.length > 0;
+    }
+    return true;
+  });
+}
+
+export function getEssensplanFilterCounts(tasks, now = new Date()) {
+  const counts = { all: 0, week: 0, ideas: 0, recipes: 0 };
+  for (const task of tasks || []) {
+    counts.all += 1;
+    const info = getTaskDueInfo(task?.due, now);
+    if (info.dayDiff !== null && info.dayDiff >= 0 && info.dayDiff <= 6) {
+      counts.week += 1;
+    }
+    if (info.bucket === "none") {
+      counts.ideas += 1;
+    }
+    if (extractMealDescriptionParts(task?.description).links.length > 0) {
+      counts.recipes += 1;
+    }
+  }
+  return counts;
+}
+
+function sortMealsWithinDay(entries) {
+  return [...entries].sort((a, b) => {
+    if (a.info.hasTime && b.info.hasTime) {
+      const timeDiff = a.info.dateObj.getTime() - b.info.dateObj.getTime();
+      if (timeDiff !== 0) {
+        return timeDiff;
+      }
+    } else if (a.info.hasTime !== b.info.hasTime) {
+      return a.info.hasTime ? -1 : 1;
+    }
+    if (a.order !== b.order) {
+      return a.order - b.order;
+    }
+    return a.title.localeCompare(b.title, "de");
+  });
+}
+
+export function groupEssensplanTasks(tasks, now = new Date()) {
+  const overdue = [];
+  const daysMap = new Map();
+  const ideas = [];
+
+  for (const task of tasks || []) {
+    const info = getTaskDueInfo(task?.due, now);
+    const entry = {
+      task,
+      info,
+      order: task?.order ?? task?.child_order ?? 0,
+      title: String(task?.content || "").toLowerCase(),
+    };
+
+    if (info.bucket === "none") {
+      ideas.push(entry);
+    } else if (info.dayDiff < 0) {
+      overdue.push(entry);
+    } else {
+      const dateKey = toLocalDateInputValue(info.dateObj);
+      if (!daysMap.has(dateKey)) {
+        daysMap.set(dateKey, {
+          dateKey,
+          dayDiff: info.dayDiff,
+          dateObj: info.dateObj,
+          entries: [],
+        });
+      }
+      daysMap.get(dateKey).entries.push(entry);
+    }
+  }
+
+  const groups = [];
+
+  if (overdue.length > 0) {
+    overdue.sort((a, b) => {
+      if (a.info.dayDiff !== b.info.dayDiff) {
+        return a.info.dayDiff - b.info.dayDiff;
+      }
+      return a.title.localeCompare(b.title, "de");
+    });
+    groups.push({
+      id: "overdue",
+      label: "Vergangen",
+      tone: "danger",
+      tasks: overdue.map((e) => e.task),
+    });
+  }
+
+  const sortedDays = [...daysMap.values()].sort((a, b) => a.dayDiff - b.dayDiff);
+  for (const dayGroup of sortedDays) {
+    const dayMonth = dayGroup.dateObj.toLocaleDateString("de-DE", {
+      day: "2-digit",
+      month: "2-digit",
+    });
+    const longWeekday = dayGroup.dateObj.toLocaleDateString("de-DE", {
+      weekday: "long",
+    });
+    const label =
+      dayGroup.dayDiff === 0
+        ? `Heute · ${longWeekday}, ${dayMonth}`
+        : dayGroup.dayDiff === 1
+          ? `Morgen · ${longWeekday}, ${dayMonth}`
+          : `${longWeekday}, ${dayMonth}`;
+
+    groups.push({
+      id: `day-${dayGroup.dateKey}`,
+      label,
+      tone: dayGroup.dayDiff === 0 ? "success" : "brand",
+      tasks: sortMealsWithinDay(dayGroup.entries).map((e) => e.task),
+    });
+  }
+
+  if (ideas.length > 0) {
+    ideas.sort((a, b) => {
+      if (a.order !== b.order) {
+        return a.order - b.order;
+      }
+      return a.title.localeCompare(b.title, "de");
+    });
+    groups.push({
+      id: "ideas",
+      label: "💡 Ideen & Ungeplant",
+      tone: "muted",
+      tasks: ideas.map((e) => e.task),
+    });
+  }
+
+  return groups;
+}
+
+export function buildMealTaskPayload({
+  content,
+  description = "",
+  date = "",
+  time = "",
+  dueChanged = false,
+  isCreate = false,
+} = {}) {
+  const payload = {
+    content: String(content || "").trim(),
+    description: String(description ?? ""),
+  };
+
+  const cleanDate = String(date || "").trim();
+  if (isCreate) {
+    payload.priority = 1;
+    if (cleanDate) {
+      Object.assign(
+        payload,
+        buildShoppingDueUpdatePayload({ date: cleanDate, time, recurrence: "none" })
+      );
+    }
+  } else if (dueChanged) {
+    Object.assign(
+      payload,
+      buildShoppingDueUpdatePayload({ date: cleanDate, time, recurrence: "none" })
+    );
+  }
+
+  return payload;
+}
