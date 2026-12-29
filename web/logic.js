@@ -775,3 +775,163 @@ export function planShoppingAddAction(
   }
   return { type: "create", content: targetContent };
 }
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function pad2(num) {
+  return String(num).padStart(2, "0");
+}
+
+function toLocalDateInputValue(dateObj) {
+  return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())}`;
+}
+
+export function parseTodoistDueDate(due) {
+  if (!due || typeof due !== "object") {
+    return null;
+  }
+  const raw = typeof due.datetime === "string" && due.datetime.trim()
+    ? due.datetime.trim()
+    : typeof due.date === "string" && due.date.trim()
+      ? due.date.trim()
+      : "";
+  if (!raw) {
+    return null;
+  }
+
+  const dateOnlyMatch = DATE_ONLY_RE.exec(raw);
+  if (dateOnlyMatch) {
+    const year = Number.parseInt(dateOnlyMatch[1], 10);
+    const month = Number.parseInt(dateOnlyMatch[2], 10);
+    const day = Number.parseInt(dateOnlyMatch[3], 10);
+    const dateObj = new Date(year, month - 1, day);
+    if (
+      dateObj.getFullYear() !== year ||
+      dateObj.getMonth() !== month - 1 ||
+      dateObj.getDate() !== day
+    ) {
+      return null;
+    }
+    return { dateObj, hasTime: false };
+  }
+
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return { dateObj: parsed, hasTime: raw.includes("T") };
+}
+
+function calendarDayDiff(targetDate, nowDate) {
+  const targetUtc = Date.UTC(
+    targetDate.getFullYear(),
+    targetDate.getMonth(),
+    targetDate.getDate()
+  );
+  const nowUtc = Date.UTC(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate()
+  );
+  return Math.round((targetUtc - nowUtc) / 86400000);
+}
+
+export function formatDueDateLabel(due, { now = new Date(), longWeekday = false } = {}) {
+  if (!due || typeof due !== "object") {
+    return "";
+  }
+  const parsed = parseTodoistDueDate(due);
+  if (!parsed) {
+    const fallback = typeof due.string === "string" ? due.string.trim() : "";
+    if (!fallback) {
+      return "";
+    }
+    return due.is_recurring ? `${fallback} 🔁` : fallback;
+  }
+
+  const { dateObj, hasTime } = parsed;
+  const dayDiff = calendarDayDiff(dateObj, now);
+  let dateLabel = "";
+  if (dayDiff === 0) {
+    dateLabel = "Heute";
+  } else if (dayDiff === 1) {
+    dateLabel = "Morgen";
+  } else if (dayDiff === -1) {
+    dateLabel = "Gestern";
+  } else {
+    dateLabel = dateObj.toLocaleDateString("de-DE", {
+      weekday: longWeekday ? "long" : "short",
+      day: "2-digit",
+      month: "2-digit",
+    });
+  }
+
+  if (hasTime) {
+    const timeLabel = `${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
+    dateLabel = `${dateLabel} um ${timeLabel}`;
+  }
+
+  if (due.is_recurring) {
+    return `${dateLabel} 🔁`;
+  }
+  return dateLabel;
+}
+
+export function extractDueEditorValues(due) {
+  const parsed = parseTodoistDueDate(due);
+  if (!parsed) {
+    return { date: "", time: "", recurrence: "none" };
+  }
+  const { dateObj, hasTime } = parsed;
+  let recurrence = "none";
+  if (due?.is_recurring) {
+    const s = String(due.string || "").toLowerCase();
+    if (s.includes("tag") || s.includes("day") || s.includes("täglich") || s.includes("daily")) {
+      recurrence = "daily";
+    } else if (s.includes("woche") || s.includes("week")) {
+      recurrence = "weekly";
+    }
+  }
+  return {
+    date: toLocalDateInputValue(dateObj),
+    time: hasTime ? `${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}` : "",
+    recurrence,
+  };
+}
+
+export function buildShoppingDueUpdatePayload({ date, time = "", recurrence = "none" } = {}) {
+  const cleanDate = String(date || "").trim();
+  const cleanTime = String(time || "").trim();
+  const cleanRecurrence = recurrence === "daily" || recurrence === "weekly" ? recurrence : "none";
+
+  if (!cleanDate) {
+    return { due_string: "no date" };
+  }
+
+  if (cleanRecurrence === "daily" || cleanRecurrence === "weekly") {
+    const freq = cleanRecurrence === "daily" ? "every day" : "every week";
+    const dueString = cleanTime
+      ? `${freq} starting ${cleanDate} at ${cleanTime}`
+      : `${freq} starting ${cleanDate}`;
+    return { due_string: dueString, due_lang: "en" };
+  }
+
+  if (cleanTime) {
+    const dateMatch = DATE_ONLY_RE.exec(cleanDate);
+    const timeMatch = /^(\d{2}):(\d{2})$/.exec(cleanTime);
+    if (dateMatch && timeMatch) {
+      const localDate = new Date(
+        Number.parseInt(dateMatch[1], 10),
+        Number.parseInt(dateMatch[2], 10) - 1,
+        Number.parseInt(dateMatch[3], 10),
+        Number.parseInt(timeMatch[1], 10),
+        Number.parseInt(timeMatch[2], 10),
+        0,
+        0
+      );
+      return { due_datetime: localDate.toISOString() };
+    }
+  }
+
+  return { due_date: cleanDate };
+}

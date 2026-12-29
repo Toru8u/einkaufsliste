@@ -1,12 +1,12 @@
-const CACHE_NAME = "einkaufsliste-pwa-v5";
+const CACHE_NAME = "einkaufsliste-pwa-v6";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./logic.js",
-  "./todoist-api.js",
-  "./app.js",
-  "./catalog.json",
+  "./styles.css?v=8",
+  "./logic.js?v=8",
+  "./todoist-api.js?v=8",
+  "./app.js?v=8",
+  "./catalog.json?v=8",
   "./manifest.webmanifest",
   "./icon.svg",
   "./icon-192.png",
@@ -16,7 +16,17 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.all(
+        APP_SHELL_ASSETS.map(async (assetUrl) => {
+          const response = await fetch(new Request(assetUrl, { cache: "reload" }));
+          if (!response.ok) {
+            throw new Error(`Asset konnte nicht geladen werden: ${assetUrl}`);
+          }
+          await cache.put(assetUrl, response);
+        })
+      );
+    })
   );
   self.skipWaiting();
 });
@@ -47,7 +57,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    fetch(request)
+    fetch(request.url, { cache: "no-cache" })
       .then((response) => {
         if (response && response.ok) {
           const clone = response.clone();
@@ -55,6 +65,15 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) {
+          return cached;
+        }
+        if (request.mode === "navigate") {
+          return caches.match("./index.html");
+        }
+        return Response.error();
+      })
   );
 });

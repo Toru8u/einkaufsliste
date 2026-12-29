@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import {
   CONFIG_END_MARKER,
   CONFIG_START_MARKER,
+  buildShoppingDueUpdatePayload,
+  extractDueEditorValues,
   findBestCandidateForRole,
+  formatDueDateLabel,
   hasExplicitQuantity,
   mergeConfigIntoDescription,
   normalizeCompletedTasks,
@@ -254,5 +257,102 @@ describe("smart reopen shopping add planner", () => {
     assert.equal(action.type, "reopen");
     assert.equal(action.task.id, "20");
     assert.equal(action.updatedContent, "Bio Olivenöl 🫒");
+  });
+});
+
+describe("due date formatting and shopping due payloads", () => {
+  it("shows next concrete date and time for recurring shopping task instead of due.string", () => {
+    const now = new Date(2026, 11, 28, 9, 0, 0); // Mon 28.12.2026
+    const due = {
+      string: "jeden Tag um 7",
+      date: "2026-12-30T07:00:00",
+      is_recurring: true,
+    };
+
+    const label = formatDueDateLabel(due, { now, longWeekday: true });
+    assert.equal(label, "Mittwoch, 30.12. um 07:00 🔁");
+    assert.ok(!label.includes("jeden Tag"));
+  });
+
+  it("formats Heute, Morgen, Gestern, and date-only strings without UTC shift", () => {
+    const now = new Date(2026, 11, 29, 9, 0, 0); // Tue 29.12.2026
+    assert.equal(
+      formatDueDateLabel({ date: "2026-12-29T07:00:00", is_recurring: true }, { now }),
+      "Heute um 07:00 🔁"
+    );
+    assert.equal(
+      formatDueDateLabel({ date: "2026-12-30T07:00:00", is_recurring: true }, { now }),
+      "Morgen um 07:00 🔁"
+    );
+    assert.equal(
+      formatDueDateLabel({ date: "2026-12-28", is_recurring: false }, { now }),
+      "Gestern"
+    );
+    assert.equal(
+      formatDueDateLabel({ date: "2027-01-05", is_recurring: false }, { now, longWeekday: true }),
+      "Dienstag, 05.01."
+    );
+  });
+
+  it("extracts editor values and builds update payloads cleanly", () => {
+    const extracted = extractDueEditorValues({
+      string: "jeden Tag um 7",
+      date: "2026-12-30T07:00:00",
+      is_recurring: true,
+    });
+    assert.deepEqual(extracted, {
+      date: "2026-12-30",
+      time: "07:00",
+      recurrence: "daily",
+    });
+
+    assert.deepEqual(buildShoppingDueUpdatePayload({ date: "" }), {
+      due_string: "no date",
+    });
+    assert.deepEqual(
+      buildShoppingDueUpdatePayload({ date: "2026-12-30", time: "", recurrence: "none" }),
+      { due_date: "2026-12-30" }
+    );
+    assert.deepEqual(
+      buildShoppingDueUpdatePayload({ date: "2026-12-30", time: "07:00", recurrence: "daily" }),
+      { due_string: "every day starting 2026-12-30 at 07:00", due_lang: "en" }
+    );
+    assert.deepEqual(
+      buildShoppingDueUpdatePayload({ date: "2027-01-02", time: "", recurrence: "weekly" }),
+      { due_string: "every week starting 2027-01-02", due_lang: "en" }
+    );
+
+    const timedPayload = buildShoppingDueUpdatePayload({
+      date: "2026-12-30",
+      time: "07:30",
+      recurrence: "none",
+    });
+    assert.ok(typeof timedPayload.due_datetime === "string");
+    const parsedTimed = new Date(timedPayload.due_datetime);
+    assert.equal(parsedTimed.getFullYear(), 2026);
+    assert.equal(parsedTimed.getMonth(), 11);
+    assert.equal(parsedTimed.getDate(), 30);
+    assert.equal(parsedTimed.getHours(), 7);
+    assert.equal(parsedTimed.getMinutes(), 30);
+  });
+});
+
+describe("PWA cache-busting consistency", () => {
+  it("uses ?v=<build_number> consistently in index.html, app.js, and sw.js", () => {
+    const versionTag = `?v=${catalog.build_number}`;
+    const indexHtml = fs.readFileSync(path.resolve(__dirname, "../../web/index.html"), "utf8");
+    const appJs = fs.readFileSync(path.resolve(__dirname, "../../web/app.js"), "utf8");
+    const swJs = fs.readFileSync(path.resolve(__dirname, "../../web/sw.js"), "utf8");
+
+    assert.ok(indexHtml.includes(`./styles.css${versionTag}`));
+    assert.ok(indexHtml.includes(`./app.js${versionTag}`));
+    assert.ok(appJs.includes(`./logic.js${versionTag}`));
+    assert.ok(appJs.includes(`./todoist-api.js${versionTag}`));
+    assert.ok(appJs.includes(`./catalog.json${versionTag}`));
+    assert.ok(swJs.includes(`./styles.css${versionTag}`));
+    assert.ok(swJs.includes(`./logic.js${versionTag}`));
+    assert.ok(swJs.includes(`./todoist-api.js${versionTag}`));
+    assert.ok(swJs.includes(`./app.js${versionTag}`));
+    assert.ok(swJs.includes(`./catalog.json${versionTag}`));
   });
 });

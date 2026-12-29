@@ -2,10 +2,13 @@ import {
   LIST_ROLES,
   addProductEmoji,
   buildCustomEmojiMap,
+  buildShoppingDueUpdatePayload,
   categorizeItem,
   chipLabel,
+  extractDueEditorValues,
   filterCandidates,
   findBestCandidateForRole,
+  formatDueDateLabel,
   formatItemForList,
   getAutocompleteSuggestions,
   hasEmoji,
@@ -24,7 +27,7 @@ import {
   shouldTriggerAutoRefresh,
   sortCandidatesForRole,
   sortTasks,
-} from "./logic.js";
+} from "./logic.js?v=8";
 import {
   closeTask,
   createTask,
@@ -38,7 +41,7 @@ import {
   reopenTask,
   syncCommands,
   updateTask,
-} from "./todoist-api.js";
+} from "./todoist-api.js?v=8";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
@@ -89,6 +92,7 @@ const state = {
   isAutoRefreshing: false,
   isDeletingCompleted: false,
   isSyncingConfig: false,
+  swRegistration: null,
   toastTimer: null,
 
   // Dialog working state
@@ -112,6 +116,7 @@ const state = {
 const el = {
   listTitle: document.getElementById("listTitle"),
   listSubtitle: document.getElementById("listSubtitle"),
+  shoppingDateBtn: document.getElementById("shoppingDateBtn"),
   refreshBtn: document.getElementById("refreshBtn"),
   sortBtn: document.getElementById("sortBtn"),
   settingsMenuBtn: document.getElementById("settingsMenuBtn"),
@@ -186,7 +191,19 @@ const el = {
 
   aboutDialog: document.getElementById("aboutDialog"),
   aboutVersionText: document.getElementById("aboutVersionText"),
+  forceUpdateBtn: document.getElementById("forceUpdateBtn"),
   aboutGithubLink: document.getElementById("aboutGithubLink"),
+
+  shoppingDateDialog: document.getElementById("shoppingDateDialog"),
+  shoppingDateForm: document.getElementById("shoppingDateForm"),
+  shoppingDateInput: document.getElementById("shoppingDateInput"),
+  shoppingTimeInput: document.getElementById("shoppingTimeInput"),
+  clearShoppingTimeBtn: document.getElementById("clearShoppingTimeBtn"),
+  shoppingRecurrenceSelect: document.getElementById("shoppingRecurrenceSelect"),
+  shoppingDateHint: document.getElementById("shoppingDateHint"),
+  clearShoppingDateBtn: document.getElementById("clearShoppingDateBtn"),
+  saveShoppingDateBtn: document.getElementById("saveShoppingDateBtn"),
+  quickDateButtons: Array.from(document.querySelectorAll("[data-quick-date]")),
 
   editTaskDialog: document.getElementById("editTaskDialog"),
   editTaskDialogTitle: document.getElementById("editTaskDialogTitle"),
@@ -304,25 +321,7 @@ function setupDialogDismissSupport() {
 }
 
 function formatDueBadge(due) {
-  if (!due) {
-    return "";
-  }
-  const dateStr = due.datetime || due.date || "";
-  if (due.string && due.is_recurring) {
-    return `🔁 ${due.string}`;
-  }
-  if (!dateStr) {
-    return due.string || "";
-  }
-  const hasTime = typeof dateStr === "string" && dateStr.includes("T");
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) {
-    return due.string || dateStr;
-  }
-  const opts = hasTime
-    ? { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }
-    : { weekday: "short", day: "2-digit", month: "2-digit" };
-  return parsed.toLocaleDateString("de-DE", opts);
+  return formatDueDateLabel(due, { longWeekday: false });
 }
 
 function getHeaderTitleForTab(tab) {
@@ -340,13 +339,6 @@ function getHeaderSubtitleForTab(tab) {
   if (!isTabLinked(tab)) {
     return "Noch nicht verknüpft";
   }
-  const parent = state.parentTasks[tab];
-  if (tab === "shopping" && parent?.due?.date) {
-    const formatted = formatDueBadge(parent.due);
-    if (formatted) {
-      return formatted;
-    }
-  }
   const openCount = (state.tasksByTab[tab] || []).length;
   const completedCount = (state.completedByTab[tab] || []).length;
   if (openCount === 0 && completedCount === 0) {
@@ -358,9 +350,24 @@ function getHeaderSubtitleForTab(tab) {
 function updateHeaderAndChrome() {
   const tab = state.activeTab;
   const isShopping = tab === "shopping";
+  const linked = isTabLinked(tab);
 
   el.listTitle.textContent = getHeaderTitleForTab(tab);
-  el.listSubtitle.textContent = getHeaderSubtitleForTab(tab);
+
+  if (isShopping && linked) {
+    const dueLabel = formatDueDateLabel(state.parentTasks.shopping?.due, {
+      longWeekday: true,
+    });
+    el.listSubtitle.hidden = true;
+    el.shoppingDateBtn.hidden = false;
+    el.shoppingDateBtn.textContent = dueLabel
+      ? `📅 ${dueLabel}`
+      : "📅 Einkaufsdatum setzen";
+  } else {
+    el.listSubtitle.textContent = getHeaderSubtitleForTab(tab);
+    el.listSubtitle.hidden = false;
+    el.shoppingDateBtn.hidden = true;
+  }
 
   el.sortBtn.hidden = !isShopping;
   el.menuSortBtn.hidden = !isShopping;
@@ -383,7 +390,6 @@ function updateHeaderAndChrome() {
     el.taskInput.setAttribute("aria-label", "Gericht hinzufügen");
   }
 
-  const linked = isTabLinked(tab);
   el.addForm.hidden = !linked;
   el.quickAddRow.hidden = !(isShopping && linked);
   if (!isShopping || !linked) {
@@ -2024,10 +2030,153 @@ async function runDeleteCompleted() {
   }
 }
 
+function toLocalDateInputString(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function openShoppingDateDialog() {
+  if (!ensureConfigured("shopping")) {
+    return;
+  }
+  const due = state.parentTasks.shopping?.due || null;
+  const values = extractDueEditorValues(due);
+  el.shoppingDateInput.value = values.date;
+  el.shoppingTimeInput.value = values.time;
+  el.shoppingRecurrenceSelect.value = values.recurrence;
+
+  if (due?.is_recurring && due?.string) {
+    el.shoppingDateHint.textContent = `Aktuelle Serie in Todoist: „${due.string}“`;
+    el.shoppingDateHint.hidden = false;
+  } else {
+    el.shoppingDateHint.textContent = "";
+    el.shoppingDateHint.hidden = true;
+  }
+  el.clearShoppingDateBtn.hidden = !due;
+  openDialog(el.shoppingDateDialog);
+}
+
+function applyQuickDate(kind) {
+  const base = new Date();
+  const target = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  if (kind === "tomorrow") {
+    target.setDate(target.getDate() + 1);
+  } else if (kind === "dayAfter") {
+    target.setDate(target.getDate() + 2);
+  } else if (kind === "saturday") {
+    const daysUntilSaturday = (6 - target.getDay() + 7) % 7 || 7;
+    target.setDate(target.getDate() + daysUntilSaturday);
+  }
+  el.shoppingDateInput.value = toLocalDateInputString(target);
+}
+
+async function applyShoppingDuePayload(payload, successToast) {
+  el.saveShoppingDateBtn.disabled = true;
+  el.clearShoppingDateBtn.disabled = true;
+  try {
+    const updatedTask = await updateTask(state.listIds.shopping, payload, state.token);
+    if (updatedTask && typeof updatedTask === "object") {
+      state.parentTasks.shopping = updatedTask;
+    } else if (state.parentTasks.shopping) {
+      state.parentTasks.shopping = {
+        ...state.parentTasks.shopping,
+        due: payload.due_string === "no date" ? null : state.parentTasks.shopping.due,
+      };
+    }
+    el.shoppingDateDialog.close();
+    updateHeaderAndChrome();
+    showToast(successToast);
+  } catch (error) {
+    showToast(`Fehler beim Speichern des Datums: ${error.message}`);
+  } finally {
+    el.saveShoppingDateBtn.disabled = false;
+    el.clearShoppingDateBtn.disabled = false;
+  }
+}
+
+async function saveShoppingDate(event) {
+  event.preventDefault();
+  if (!ensureConfigured("shopping")) {
+    return;
+  }
+  const date = el.shoppingDateInput.value.trim();
+  if (!date) {
+    await clearShoppingDate();
+    return;
+  }
+  const payload = buildShoppingDueUpdatePayload({
+    date,
+    time: el.shoppingTimeInput.value.trim(),
+    recurrence: el.shoppingRecurrenceSelect.value,
+  });
+  await applyShoppingDuePayload(payload, "Einkaufsdatum gespeichert.");
+}
+
+async function clearShoppingDate() {
+  if (!ensureConfigured("shopping")) {
+    return;
+  }
+  await applyShoppingDuePayload({ due_string: "no date" }, "Einkaufsdatum entfernt.");
+}
+
+async function forceAppUpdate() {
+  el.forceUpdateBtn.disabled = true;
+  el.forceUpdateBtn.textContent = "Aktualisiere...";
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister()));
+    }
+  } catch {
+    // Still reload even if cache cleanup partially failed.
+  }
+  window.location.reload();
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) {
+    return;
+  }
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let hasReloaded = false;
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController && !hasReloaded) {
+      hasReloaded = true;
+      window.location.reload();
+    }
+  });
+
+  navigator.serviceWorker
+    .register("./sw.js", { updateViaCache: "none" })
+    .then((registration) => {
+      state.swRegistration = registration;
+    })
+    .catch(() => {});
+}
+
 function wireEvents() {
   for (const btn of el.tabButtons) {
     btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
   }
+
+  el.shoppingDateBtn.addEventListener("click", openShoppingDateDialog);
+  el.shoppingDateForm.addEventListener("submit", saveShoppingDate);
+  el.clearShoppingDateBtn.addEventListener("click", clearShoppingDate);
+  el.clearShoppingTimeBtn.addEventListener("click", () => {
+    el.shoppingTimeInput.value = "";
+  });
+  for (const btn of el.quickDateButtons) {
+    btn.addEventListener("click", () => applyQuickDate(btn.dataset.quickDate));
+  }
+
+  el.forceUpdateBtn.addEventListener("click", forceAppUpdate);
 
   el.refreshBtn.addEventListener("click", async () => {
     if (!ensureConfigured("shopping")) {
@@ -2082,6 +2231,9 @@ function wireEvents() {
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      if (state.swRegistration) {
+        state.swRegistration.update().catch(() => {});
+      }
       handleFocusRefresh();
     }
   });
@@ -2190,11 +2342,9 @@ async function init() {
   setupDialogDismissSupport();
   wireEvents();
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
-  }
+  registerServiceWorker();
 
-  const response = await fetch("./catalog.json");
+  const response = await fetch("./catalog.json?v=8", { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Katalog konnte nicht geladen werden.");
   }
