@@ -7,19 +7,28 @@ import { fileURLToPath } from "node:url";
 import {
   CONFIG_END_MARKER,
   CONFIG_START_MARKER,
+  buildHaushaltTaskPayload,
   buildShoppingDueUpdatePayload,
+  computeQuickDateString,
   extractDueEditorValues,
+  filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
+  getHaushaltFilterCounts,
+  getPriorityMeta,
+  getTaskDueInfo,
+  groupHaushaltTasks,
   hasExplicitQuantity,
   mergeConfigIntoDescription,
   normalizeCompletedTasks,
   parseConfigFromDescription,
+  parseTextWithLinks,
   partitionTasksByParent,
   planShoppingAddAction,
   prepareCatalog,
   sanitizeSyncedConfig,
   sortCandidatesForRole,
+  sortHaushaltTasks,
 } from "../../web/logic.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -354,5 +363,150 @@ describe("PWA cache-busting consistency", () => {
     assert.ok(swJs.includes(`./todoist-api.js${versionTag}`));
     assert.ok(swJs.includes(`./app.js${versionTag}`));
     assert.ok(swJs.includes(`./catalog.json${versionTag}`));
+  });
+});
+
+describe("haushalt priority, sorting, filtering, and grouping", () => {
+  it("maps inverted Todoist API priority values to P1-P4", () => {
+    assert.equal(getPriorityMeta(4).shortLabel, "P1");
+    assert.equal(getPriorityMeta(3).shortLabel, "P2");
+    assert.equal(getPriorityMeta(2).shortLabel, "P3");
+    assert.equal(getPriorityMeta(1).shortLabel, "P4");
+    assert.equal(getPriorityMeta(undefined).shortLabel, "P4");
+    assert.equal(getPriorityMeta(99).apiValue, 1);
+  });
+
+  it("computes local quick date strings accurately", () => {
+    const now = new Date(2026, 11, 29, 10, 0, 0); // Tue 29.12.2026
+    assert.equal(computeQuickDateString("today", now), "2026-12-29");
+    assert.equal(computeQuickDateString("tomorrow", now), "2026-12-30");
+    assert.equal(computeQuickDateString("dayAfter", now), "2026-12-31");
+    assert.equal(computeQuickDateString("saturday", now), "2027-01-02");
+    assert.equal(computeQuickDateString("monday", now), "2027-01-04");
+  });
+
+  it("classifies overdue (including past time today), today, upcoming, and no-date", () => {
+    const now = new Date(2026, 11, 29, 10, 0, 0); // Tue 29.12.2026 10:00
+    assert.equal(getTaskDueInfo(null, now).bucket, "none");
+    assert.equal(getTaskDueInfo({ date: "2026-12-28" }, now).isOverdue, true);
+    assert.equal(getTaskDueInfo({ date: "2026-12-29T08:00:00" }, now).isOverdue, true);
+    assert.equal(getTaskDueInfo({ date: "2026-12-29T08:00:00" }, now).isToday, true);
+    assert.equal(getTaskDueInfo({ date: "2026-12-29T18:00:00" }, now).bucket, "today");
+    assert.equal(getTaskDueInfo({ date: "2026-12-29" }, now).bucket, "today");
+    assert.equal(getTaskDueInfo({ date: "2026-12-30T08:00:00" }, now).bucket, "upcoming");
+  });
+
+  it("filters, counts, sorts, and groups haushalt tasks properly", () => {
+    const now = new Date(2026, 11, 29, 10, 0, 0);
+    const tasks = [
+      { id: "n2", content: "Keller aufräumen", priority: 1, due: null },
+      { id: "n1", content: "Steuer abgeben", priority: 4, due: null },
+      { id: "u1", content: "Teppich Wertstoffhof", priority: 2, due: { date: "2026-12-30T08:00:00" } },
+      { id: "t2", content: "Blumen gießen", priority: 1, due: { date: "2026-12-29" } },
+      { id: "t1", content: "Türe Tiefgarage", priority: 3, due: { date: "2026-12-29" } },
+      { id: "o1", content: "Rechnung zahlen", priority: 4, due: { date: "2026-12-28" } },
+    ];
+
+    assert.deepEqual(getHaushaltFilterCounts(tasks, now), {
+      all: 6,
+      overdue: 1,
+      today: 2,
+      important: 3,
+      noDate: 2,
+    });
+
+    assert.deepEqual(
+      filterHaushaltTasks(tasks, "overdue", now).map((t) => t.id),
+      ["o1"]
+    );
+    assert.deepEqual(
+      filterHaushaltTasks(tasks, "important", now).map((t) => t.id),
+      ["n1", "t1", "o1"]
+    );
+    assert.deepEqual(
+      sortHaushaltTasks(tasks, now).map((t) => t.id),
+      ["o1", "t1", "t2", "u1", "n1", "n2"]
+    );
+
+    const groups = groupHaushaltTasks(tasks, now);
+    assert.deepEqual(
+      groups.map((g) => g.id),
+      ["overdue", "today", "upcoming", "none"]
+    );
+    assert.deepEqual(
+      groups[1].tasks.map((t) => t.id),
+      ["t1", "t2"]
+    );
+  });
+});
+
+describe("description link parsing and haushalt payloads", () => {
+  it("parses markdown links and raw URLs safely while rejecting unsafe schemes", () => {
+    const tokens = parseTextWithLinks(
+      "Siehe [Bosch Rezept](https://www.bosch-home.com/rezept) oder https://example.com/a."
+    );
+    assert.deepEqual(tokens, [
+      { type: "text", value: "Siehe " },
+      { type: "link", label: "Bosch Rezept", href: "https://www.bosch-home.com/rezept" },
+      { type: "text", value: " oder " },
+      { type: "link", label: "https://example.com/a", href: "https://example.com/a" },
+      { type: "text", value: "." },
+    ]);
+
+    const unsafe = parseTextWithLinks("[Klick](javascript:alert(1))");
+    assert.ok(unsafe.every((t) => t.type === "text"));
+  });
+
+  it("omits due fields on edit when dueChanged is false to preserve custom recurrences", () => {
+    assert.deepEqual(
+      buildHaushaltTaskPayload({
+        content: "Müll rausbringen",
+        description: "Gelbe Tonne",
+        priority: 3,
+        date: "2026-12-30",
+        time: "07:00",
+        recurrence: "weekly",
+        dueChanged: false,
+        isCreate: false,
+      }),
+      {
+        content: "Müll rausbringen",
+        description: "Gelbe Tonne",
+        priority: 3,
+      }
+    );
+
+    assert.deepEqual(
+      buildHaushaltTaskPayload({
+        content: "Müll rausbringen",
+        description: "",
+        priority: 4,
+        date: "2026-12-30",
+        time: "",
+        recurrence: "none",
+        dueChanged: true,
+        isCreate: false,
+      }),
+      {
+        content: "Müll rausbringen",
+        description: "",
+        priority: 4,
+        due_date: "2026-12-30",
+      }
+    );
+
+    assert.deepEqual(
+      buildHaushaltTaskPayload({
+        content: "Neu ohne Datum",
+        priority: 1,
+        date: "",
+        isCreate: true,
+      }),
+      {
+        content: "Neu ohne Datum",
+        description: "",
+        priority: 1,
+      }
+    );
   });
 });

@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=8">
+  <link rel="stylesheet" href="./styles.css?v=9">
 </head>
 <body>
   <div class="app-shell">
@@ -75,11 +75,20 @@
           autocomplete="off"
           aria-label="Artikel hinzufügen"
         >
+        <button
+          type="button"
+          class="icon-btn"
+          id="addWithDetailsBtn"
+          title="Mit Datum, Priorität &amp; Notiz anlegen"
+          aria-label="Mit Details anlegen"
+          hidden
+        >＋</button>
         <button type="submit" class="btn btn-primary" id="addSubmitBtn">Hinzufügen</button>
       </form>
 
       <div class="chip-scroller" id="suggestionsRow" hidden aria-label="Vorschläge"></div>
       <div class="chip-scroller" id="quickAddRow" aria-label="Favoriten"></div>
+      <div class="chip-scroller" id="haushaltFilterRow" hidden aria-label="Haushalt-Filter"></div>
 
       <section class="empty-card" id="emptyState" hidden>
         <div class="empty-icon" id="emptyIcon" aria-hidden="true">🛒</div>
@@ -264,7 +273,7 @@
         <button type="button" class="icon-btn" data-close-dialog aria-label="Schließen">✕</button>
       </div>
       <div class="dialog-content">
-        <p class="status-line" id="aboutVersionText" style="font-weight: 700;">Version 1.1.1</p>
+        <p class="status-line" id="aboutVersionText" style="font-weight: 700;">Version 1.2.0</p>
         <p class="hint">
           Inoffizielle Todoist-PWA für Einkaufen, Haushalt und Essensplan (nicht verbunden mit Doist). Alle API-Anfragen laufen direkt von deinem Browser an api.todoist.com.
         </p>
@@ -349,6 +358,126 @@
     </form>
   </dialog>
 
-  <script type="module" src="./app.js?v=8"></script>
+  <!-- 8. Haushalts-Aufgabe planen / umplanen -->
+  <dialog id="rescheduleDialog" closedby="any" aria-labelledby="rescheduleDialogTitle">
+    <form class="dialog-body" id="rescheduleForm">
+      <div class="dialog-header">
+        <h2 id="rescheduleDialogTitle">Aufgabe planen</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="Schließen">✕</button>
+      </div>
+      <div class="dialog-content">
+        <p class="status-line" id="rescheduleTaskTitle" style="font-weight: 600; color: var(--text);"></p>
+
+        <div class="quick-date-row" role="group" aria-label="Sofort umplanen">
+          <button type="button" class="chip" data-instant-due="today">Heute</button>
+          <button type="button" class="chip" data-instant-due="tomorrow">Morgen</button>
+          <button type="button" class="chip" data-instant-due="saturday">Samstag</button>
+          <button type="button" class="chip" data-instant-due="monday">Montag</button>
+          <button type="button" class="chip" data-instant-due="none">Kein Datum</button>
+        </div>
+
+        <label class="field-label">
+          Datum
+          <input type="date" class="input" id="rescheduleDateInput">
+        </label>
+
+        <label class="field-label">
+          Uhrzeit (optional)
+          <div class="field-row">
+            <input type="time" class="input" id="rescheduleTimeInput">
+            <button type="button" class="icon-btn" id="clearRescheduleTimeBtn" title="Uhrzeit leeren" aria-label="Uhrzeit leeren">✕</button>
+          </div>
+        </label>
+
+        <label class="field-label">
+          Wiederholung
+          <select class="input" id="rescheduleRecurrenceSelect">
+            <option value="none">Einmalig</option>
+            <option value="daily">Täglich</option>
+            <option value="weekly">Wöchentlich</option>
+          </select>
+        </label>
+
+        <p class="hint" id="rescheduleHint" hidden></p>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn" data-close-dialog>Abbrechen</button>
+        <button type="submit" class="btn btn-primary" id="saveRescheduleBtn">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 9. Haushalts-Aufgabe anlegen / bearbeiten -->
+  <dialog id="haushaltTaskDialog" closedby="any" aria-labelledby="haushaltTaskDialogTitle">
+    <form class="dialog-body" id="haushaltTaskForm">
+      <div class="dialog-header">
+        <h2 id="haushaltTaskDialogTitle">Aufgabe anlegen</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="Schließen">✕</button>
+      </div>
+      <div class="dialog-content">
+        <label class="field-label">
+          Titel
+          <input type="text" class="input" id="haushaltTitleInput" placeholder="z. B. Türe Tiefgarage" autocomplete="off">
+        </label>
+
+        <label class="field-label">
+          Beschreibung (optional)
+          <textarea class="input input-textarea" id="haushaltDescInput" rows="3" placeholder="Details, Hinweise oder Links..."></textarea>
+        </label>
+
+        <div class="field-label">
+          <span>Priorität</span>
+          <div class="priority-picker" role="group" aria-label="Priorität wählen">
+            <button type="button" class="prio-btn prio-p1" data-prio="4" aria-pressed="false">P1</button>
+            <button type="button" class="prio-btn prio-p2" data-prio="3" aria-pressed="false">P2</button>
+            <button type="button" class="prio-btn prio-p3" data-prio="2" aria-pressed="false">P3</button>
+            <button type="button" class="prio-btn prio-p4" data-prio="1" aria-pressed="true">P4</button>
+          </div>
+        </div>
+
+        <div class="field-label">
+          <span>Fälligkeit</span>
+          <div class="quick-date-row" role="group" aria-label="Schnellauswahl Fälligkeit">
+            <button type="button" class="chip" data-haushalt-due="today">Heute</button>
+            <button type="button" class="chip" data-haushalt-due="tomorrow">Morgen</button>
+            <button type="button" class="chip" data-haushalt-due="saturday">Samstag</button>
+            <button type="button" class="chip" data-haushalt-due="monday">Montag</button>
+            <button type="button" class="chip" data-haushalt-due="none">Kein Datum</button>
+          </div>
+        </div>
+
+        <label class="field-label">
+          Datum
+          <input type="date" class="input" id="haushaltDateInput">
+        </label>
+
+        <label class="field-label">
+          Uhrzeit (optional)
+          <div class="field-row">
+            <input type="time" class="input" id="haushaltTimeInput">
+            <button type="button" class="icon-btn" id="clearHaushaltTimeBtn" title="Uhrzeit leeren" aria-label="Uhrzeit leeren">✕</button>
+          </div>
+        </label>
+
+        <label class="field-label">
+          Wiederholung
+          <select class="input" id="haushaltRecurrenceSelect">
+            <option value="none">Einmalig</option>
+            <option value="daily">Täglich</option>
+            <option value="weekly">Wöchentlich</option>
+          </select>
+        </label>
+
+        <p class="hint" id="haushaltDueHint" hidden></p>
+        <p class="status-line is-error" id="haushaltFormError" hidden></p>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn" data-close-dialog>Abbrechen</button>
+        <button type="submit" class="btn btn-primary" id="saveHaushaltTaskBtn">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

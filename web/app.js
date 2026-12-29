@@ -2,15 +2,22 @@ import {
   LIST_ROLES,
   addProductEmoji,
   buildCustomEmojiMap,
+  buildHaushaltTaskPayload,
   buildShoppingDueUpdatePayload,
   categorizeItem,
   chipLabel,
+  computeQuickDateString,
   extractDueEditorValues,
   filterCandidates,
+  filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
   formatItemForList,
   getAutocompleteSuggestions,
+  getHaushaltFilterCounts,
+  getPriorityMeta,
+  getTaskDueInfo,
+  groupHaushaltTasks,
   hasEmoji,
   incrementItemQuantity,
   mergeConfigIntoDescription,
@@ -20,14 +27,16 @@ import {
   normalizeQuickAddItems,
   parseBoolPref,
   parseConfigFromDescription,
+  parseTextWithLinks,
   partitionTasksByParent,
   planShoppingAddAction,
   prepareCatalog,
   sanitizeSyncedConfig,
   shouldTriggerAutoRefresh,
   sortCandidatesForRole,
+  sortHaushaltTasks,
   sortTasks,
-} from "./logic.js?v=8";
+} from "./logic.js?v=9";
 import {
   closeTask,
   createTask,
@@ -41,7 +50,7 @@ import {
   reopenTask,
   syncCommands,
   updateTask,
-} from "./todoist-api.js?v=8";
+} from "./todoist-api.js?v=9";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
@@ -111,6 +120,13 @@ const state = {
   workingCategories: [],
   editingTask: null,
   editingTaskRole: "shopping",
+  haushaltFilter: "all",
+  expandedDescIds: new Set(),
+  reschedulingTask: null,
+  haushaltDialogMode: "create",
+  haushaltEditingTask: null,
+  haushaltInitialDueSig: "",
+  haushaltPriority: 1,
 };
 
 const el = {
@@ -132,9 +148,11 @@ const el = {
   menuAboutBtn: document.getElementById("menuAboutBtn"),
   addForm: document.getElementById("addForm"),
   taskInput: document.getElementById("taskInput"),
+  addWithDetailsBtn: document.getElementById("addWithDetailsBtn"),
   addSubmitBtn: document.getElementById("addSubmitBtn"),
   suggestionsRow: document.getElementById("suggestionsRow"),
   quickAddRow: document.getElementById("quickAddRow"),
+  haushaltFilterRow: document.getElementById("haushaltFilterRow"),
   emptyState: document.getElementById("emptyState"),
   emptyIcon: document.getElementById("emptyIcon"),
   emptyTitle: document.getElementById("emptyTitle"),
@@ -204,6 +222,32 @@ const el = {
   clearShoppingDateBtn: document.getElementById("clearShoppingDateBtn"),
   saveShoppingDateBtn: document.getElementById("saveShoppingDateBtn"),
   quickDateButtons: Array.from(document.querySelectorAll("[data-quick-date]")),
+
+  rescheduleDialog: document.getElementById("rescheduleDialog"),
+  rescheduleForm: document.getElementById("rescheduleForm"),
+  rescheduleTaskTitle: document.getElementById("rescheduleTaskTitle"),
+  rescheduleInstantButtons: Array.from(document.querySelectorAll("[data-instant-due]")),
+  rescheduleDateInput: document.getElementById("rescheduleDateInput"),
+  rescheduleTimeInput: document.getElementById("rescheduleTimeInput"),
+  clearRescheduleTimeBtn: document.getElementById("clearRescheduleTimeBtn"),
+  rescheduleRecurrenceSelect: document.getElementById("rescheduleRecurrenceSelect"),
+  rescheduleHint: document.getElementById("rescheduleHint"),
+  saveRescheduleBtn: document.getElementById("saveRescheduleBtn"),
+
+  haushaltTaskDialog: document.getElementById("haushaltTaskDialog"),
+  haushaltTaskDialogTitle: document.getElementById("haushaltTaskDialogTitle"),
+  haushaltTaskForm: document.getElementById("haushaltTaskForm"),
+  haushaltTitleInput: document.getElementById("haushaltTitleInput"),
+  haushaltDescInput: document.getElementById("haushaltDescInput"),
+  haushaltPriorityButtons: Array.from(document.querySelectorAll("[data-prio]")),
+  haushaltDueButtons: Array.from(document.querySelectorAll("[data-haushalt-due]")),
+  haushaltDateInput: document.getElementById("haushaltDateInput"),
+  haushaltTimeInput: document.getElementById("haushaltTimeInput"),
+  clearHaushaltTimeBtn: document.getElementById("clearHaushaltTimeBtn"),
+  haushaltRecurrenceSelect: document.getElementById("haushaltRecurrenceSelect"),
+  haushaltDueHint: document.getElementById("haushaltDueHint"),
+  haushaltFormError: document.getElementById("haushaltFormError"),
+  saveHaushaltTaskBtn: document.getElementById("saveHaushaltTaskBtn"),
 
   editTaskDialog: document.getElementById("editTaskDialog"),
   editTaskDialogTitle: document.getElementById("editTaskDialogTitle"),
@@ -341,6 +385,19 @@ function getHeaderSubtitleForTab(tab) {
   }
   const openCount = (state.tasksByTab[tab] || []).length;
   const completedCount = (state.completedByTab[tab] || []).length;
+  if (tab === "haushalt") {
+    const overdueCount = getHaushaltFilterCounts(state.tasksByTab.haushalt).overdue;
+    if (openCount === 0 && completedCount === 0) {
+      return "Todoist Haushalt";
+    }
+    const parts = [`${openCount} offen`];
+    if (overdueCount > 0) {
+      parts.push(`${overdueCount} überfällig`);
+    } else if (completedCount > 0) {
+      parts.push(`${completedCount} erledigt`);
+    }
+    return parts.join(" · ");
+  }
   if (openCount === 0 && completedCount === 0) {
     return `Todoist ${LIST_ROLES[tab].label}`;
   }
@@ -350,6 +407,7 @@ function getHeaderSubtitleForTab(tab) {
 function updateHeaderAndChrome() {
   const tab = state.activeTab;
   const isShopping = tab === "shopping";
+  const isHaushalt = tab === "haushalt";
   const linked = isTabLinked(tab);
 
   el.listTitle.textContent = getHeaderTitleForTab(tab);
@@ -391,7 +449,9 @@ function updateHeaderAndChrome() {
   }
 
   el.addForm.hidden = !linked;
+  el.addWithDetailsBtn.hidden = !(isHaushalt && linked);
   el.quickAddRow.hidden = !(isShopping && linked);
+  el.haushaltFilterRow.hidden = !(isHaushalt && linked);
   if (!isShopping || !linked) {
     el.suggestionsRow.hidden = true;
   }
@@ -648,6 +708,200 @@ function renderCompletedSection(tab) {
   el.completedSection.hidden = false;
 }
 
+function renderLinkedDescription(container, text, taskId) {
+  const clean = String(text || "").trim();
+  if (!clean) {
+    return;
+  }
+  const elDesc = document.createElement("div");
+  const isExpanded = state.expandedDescIds.has(String(taskId));
+  const shouldClamp = !isExpanded && (clean.length > 100 || clean.includes("\n"));
+  elDesc.className = `task-desc${shouldClamp ? " is-clamped" : ""}`;
+  elDesc.title = isExpanded ? "Tippen zum Einklappen" : "Tippen zum Anzeigen";
+
+  const tokens = parseTextWithLinks(clean);
+  for (const token of tokens) {
+    if (token.type === "link") {
+      const a = document.createElement("a");
+      a.href = token.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = token.label;
+      a.addEventListener("click", (event) => event.stopPropagation());
+      elDesc.appendChild(a);
+    } else {
+      elDesc.appendChild(document.createTextNode(token.value));
+    }
+  }
+
+  elDesc.addEventListener("click", () => {
+    const id = String(taskId);
+    if (state.expandedDescIds.has(id)) {
+      state.expandedDescIds.delete(id);
+    } else {
+      state.expandedDescIds.add(id);
+    }
+    renderActiveView();
+  });
+
+  container.appendChild(elDesc);
+}
+
+const HAUSHALT_FILTER_DEFS = [
+  { id: "all", label: "Alle" },
+  { id: "overdue", label: "Überfällig", dangerWhenNonZero: true },
+  { id: "today", label: "Heute" },
+  { id: "important", label: "Wichtig" },
+  { id: "noDate", label: "Ohne Datum" },
+];
+
+function renderHaushaltFilterBar() {
+  if (state.activeTab !== "haushalt" || !isTabLinked("haushalt")) {
+    el.haushaltFilterRow.innerHTML = "";
+    return;
+  }
+  const counts = getHaushaltFilterCounts(state.tasksByTab.haushalt);
+  el.haushaltFilterRow.innerHTML = "";
+
+  for (const def of HAUSHALT_FILTER_DEFS) {
+    const count = counts[def.id] || 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const isDanger = def.dangerWhenNonZero && count > 0;
+    btn.className = `chip${isDanger ? " chip-danger" : ""}`;
+    btn.setAttribute("aria-pressed", String(state.haushaltFilter === def.id));
+    btn.textContent = `${def.label} (${count})`;
+    btn.addEventListener("click", () => {
+      state.haushaltFilter = def.id;
+      renderActiveView();
+    });
+    el.haushaltFilterRow.appendChild(btn);
+  }
+}
+
+function buildHaushaltTaskCard(task) {
+  const prio = getPriorityMeta(task.priority);
+  const dueInfo = getTaskDueInfo(task.due);
+
+  const li = document.createElement("li");
+  li.className = "task-card";
+
+  const checkBtn = document.createElement("button");
+  checkBtn.type = "button";
+  checkBtn.className = `check-btn prio-${prio.colorKey}`;
+  checkBtn.title = `Abhaken (${prio.shortLabel})`;
+  checkBtn.setAttribute("aria-label", `Abhaken: ${task.content}`);
+  checkBtn.textContent = "✓";
+  checkBtn.addEventListener("click", () => handleCompleteTask(task, "haushalt"));
+
+  const main = document.createElement("div");
+  main.className = "task-main";
+
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = task.content;
+  main.appendChild(title);
+
+  const dueLabel = formatDueBadge(task.due);
+  const showPrioBadge = prio.apiValue >= 2;
+  if (dueLabel || showPrioBadge) {
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    if (dueLabel) {
+      const dueBadge = document.createElement("span");
+      const toneClass = dueInfo.isOverdue
+        ? "is-overdue"
+        : dueInfo.isToday
+          ? "is-today"
+          : "is-upcoming";
+      dueBadge.className = `task-due-badge ${toneClass}`;
+      dueBadge.textContent = dueLabel;
+      meta.appendChild(dueBadge);
+    }
+    if (showPrioBadge) {
+      const prioBadge = document.createElement("span");
+      prioBadge.className = `prio-badge prio-${prio.colorKey}`;
+      prioBadge.textContent = prio.shortLabel;
+      meta.appendChild(prioBadge);
+    }
+    main.appendChild(meta);
+  }
+
+  renderLinkedDescription(main, task.description, task.id);
+
+  const actions = document.createElement("div");
+  actions.className = "task-actions";
+
+  const planBtn = document.createElement("button");
+  planBtn.type = "button";
+  planBtn.className = "icon-btn";
+  planBtn.title = "Planen / umplanen";
+  planBtn.setAttribute("aria-label", `Planen: ${task.content}`);
+  planBtn.textContent = "📅";
+  planBtn.addEventListener("click", () => openRescheduleDialog(task));
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "icon-btn";
+  editBtn.title = "Bearbeiten";
+  editBtn.setAttribute("aria-label", `Bearbeiten: ${task.content}`);
+  editBtn.textContent = "✎";
+  editBtn.addEventListener("click", () => openHaushaltTaskDialog(task));
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "icon-btn";
+  delBtn.title = "Endgültig entfernen";
+  delBtn.setAttribute("aria-label", `Entfernen: ${task.content}`);
+  delBtn.textContent = "🗑";
+  delBtn.addEventListener("click", () => handleDeleteTask(task, "haushalt"));
+
+  actions.append(planBtn, editBtn, delBtn);
+  li.append(checkBtn, main, actions);
+  return li;
+}
+
+function renderHaushaltTasks(allHaushaltTasks) {
+  const filtered = filterHaushaltTasks(allHaushaltTasks, state.haushaltFilter);
+  if (!filtered.length) {
+    const emptyHint = document.createElement("li");
+    emptyHint.className = "hint";
+    emptyHint.style.textAlign = "center";
+    emptyHint.style.padding = "18px 8px";
+    emptyHint.textContent =
+      state.haushaltFilter === "all"
+        ? "Keine offenen Haushalts-Aufgaben."
+        : "Keine Aufgaben in diesem Filter.";
+    el.taskList.appendChild(emptyHint);
+    return;
+  }
+
+  if (state.haushaltFilter === "all") {
+    const groups = groupHaushaltTasks(filtered);
+    for (const group of groups) {
+      const header = document.createElement("li");
+      header.className = `task-group-header is-${group.tone}`;
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = group.label;
+      const countSpan = document.createElement("span");
+      countSpan.className = "task-group-count";
+      countSpan.textContent = String(group.tasks.length);
+      header.append(labelSpan, countSpan);
+      el.taskList.appendChild(header);
+
+      for (const task of group.tasks) {
+        el.taskList.appendChild(buildHaushaltTaskCard(task));
+      }
+    }
+    return;
+  }
+
+  const sorted = sortHaushaltTasks(filtered);
+  for (const task of sorted) {
+    el.taskList.appendChild(buildHaushaltTaskCard(task));
+  }
+}
+
 function renderActiveView() {
   updateHeaderAndChrome();
   el.taskList.innerHTML = "";
@@ -655,6 +909,7 @@ function renderActiveView() {
   const tab = state.activeTab;
   const showingEmpty = renderEmptyState();
   renderQuickAddBar();
+  renderHaushaltFilterBar();
 
   if (showingEmpty) {
     el.completedSection.hidden = true;
@@ -662,7 +917,9 @@ function renderActiveView() {
   }
 
   const tasks = getActiveTasks();
-  if (!tasks.length) {
+  if (tab === "haushalt") {
+    renderHaushaltTasks(tasks);
+  } else if (!tasks.length) {
     const emptyHint = document.createElement("li");
     emptyHint.className = "hint";
     emptyHint.style.textAlign = "center";
@@ -670,9 +927,7 @@ function renderActiveView() {
     emptyHint.textContent =
       tab === "shopping"
         ? "Keine offenen Artikel auf dieser Einkaufsliste."
-        : tab === "haushalt"
-          ? "Keine offenen Haushalts-Aufgaben."
-          : "Noch keine Gerichte im Essensplan.";
+        : "Noch keine Gerichte im Essensplan.";
     el.taskList.appendChild(emptyHint);
   } else {
     for (const task of tasks) {
@@ -2059,17 +2314,234 @@ function openShoppingDateDialog() {
 }
 
 function applyQuickDate(kind) {
-  const base = new Date();
-  const target = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-  if (kind === "tomorrow") {
-    target.setDate(target.getDate() + 1);
-  } else if (kind === "dayAfter") {
-    target.setDate(target.getDate() + 2);
-  } else if (kind === "saturday") {
-    const daysUntilSaturday = (6 - target.getDay() + 7) % 7 || 7;
-    target.setDate(target.getDate() + daysUntilSaturday);
+  el.shoppingDateInput.value = computeQuickDateString(kind);
+}
+
+function replaceTaskInState(updatedTask) {
+  if (!updatedTask || typeof updatedTask !== "object" || updatedTask.id === undefined) {
+    return;
   }
-  el.shoppingDateInput.value = toLocalDateInputString(target);
+  const targetId = String(updatedTask.id);
+  const idx = state.allTasks.findIndex((t) => String(t.id) === targetId);
+  if (idx !== -1) {
+    state.allTasks[idx] = { ...state.allTasks[idx], ...updatedTask };
+  } else {
+    state.allTasks.push(updatedTask);
+  }
+  applyPartition();
+}
+
+function openRescheduleDialog(task) {
+  if (!ensureConfigured("haushalt")) {
+    return;
+  }
+  state.reschedulingTask = task;
+  el.rescheduleTaskTitle.textContent = task.content;
+  const values = extractDueEditorValues(task.due);
+  el.rescheduleDateInput.value = values.date;
+  el.rescheduleTimeInput.value = values.time;
+  el.rescheduleRecurrenceSelect.value = values.recurrence;
+
+  if (task.due?.is_recurring && task.due?.string) {
+    el.rescheduleHint.textContent = `Aktuelle Serie in Todoist: „${task.due.string}“`;
+    el.rescheduleHint.hidden = false;
+  } else {
+    el.rescheduleHint.textContent = "";
+    el.rescheduleHint.hidden = true;
+  }
+  openDialog(el.rescheduleDialog);
+}
+
+async function applyReschedulePayload(payload, toastText) {
+  const task = state.reschedulingTask;
+  if (!task || !ensureConfigured("haushalt")) {
+    return;
+  }
+  el.saveRescheduleBtn.disabled = true;
+  for (const btn of el.rescheduleInstantButtons) {
+    btn.disabled = true;
+  }
+  try {
+    const updated = await updateTask(task.id, payload, state.token);
+    if (updated && typeof updated === "object") {
+      replaceTaskInState(updated);
+    } else {
+      await refreshAllData({ includeCompleted: false });
+    }
+    el.rescheduleDialog.close();
+    renderActiveView();
+    showToast(toastText);
+  } catch (error) {
+    showToast(`Fehler beim Umplanen: ${error.message}`);
+  } finally {
+    el.saveRescheduleBtn.disabled = false;
+    for (const btn of el.rescheduleInstantButtons) {
+      btn.disabled = false;
+    }
+  }
+}
+
+async function handleInstantReschedule(kind) {
+  if (kind === "none") {
+    await applyReschedulePayload({ due_string: "no date" }, "Datum entfernt.");
+    return;
+  }
+  const date = computeQuickDateString(kind);
+  const time = el.rescheduleTimeInput.value.trim();
+  const payload = buildShoppingDueUpdatePayload({ date, time, recurrence: "none" });
+  const labelMap = {
+    today: "Heute",
+    tomorrow: "Morgen",
+    saturday: "Samstag",
+    monday: "Montag",
+  };
+  await applyReschedulePayload(
+    payload,
+    `Geplant für ${labelMap[kind] || date}${time ? ` um ${time}` : ""}.`
+  );
+}
+
+async function saveRescheduleForm(event) {
+  event.preventDefault();
+  const date = el.rescheduleDateInput.value.trim();
+  const time = el.rescheduleTimeInput.value.trim();
+  const recurrence = el.rescheduleRecurrenceSelect.value;
+  const payload = buildShoppingDueUpdatePayload({ date, time, recurrence });
+  await applyReschedulePayload(
+    payload,
+    date ? "Aufgabe umgeplant." : "Datum entfernt."
+  );
+}
+
+function setHaushaltPrioritySelection(apiValue) {
+  const cleanPrio = getPriorityMeta(apiValue).apiValue;
+  state.haushaltPriority = cleanPrio;
+  for (const btn of el.haushaltPriorityButtons) {
+    btn.setAttribute("aria-pressed", String(Number(btn.dataset.prio) === cleanPrio));
+  }
+}
+
+function openHaushaltTaskDialog(task = null, prefillTitle = "") {
+  if (!ensureConfigured("haushalt")) {
+    return;
+  }
+  el.haushaltFormError.hidden = true;
+  el.haushaltFormError.textContent = "";
+
+  if (task) {
+    state.haushaltDialogMode = "edit";
+    state.haushaltEditingTask = task;
+    el.haushaltTaskDialogTitle.textContent = "Aufgabe bearbeiten";
+    el.haushaltTitleInput.value = task.content || "";
+    el.haushaltDescInput.value = task.description || "";
+    setHaushaltPrioritySelection(task.priority);
+
+    const dueVals = extractDueEditorValues(task.due);
+    el.haushaltDateInput.value = dueVals.date;
+    el.haushaltTimeInput.value = dueVals.time;
+    el.haushaltRecurrenceSelect.value = dueVals.recurrence;
+    state.haushaltInitialDueSig = JSON.stringify(dueVals);
+
+    if (task.due?.is_recurring && task.due?.string) {
+      el.haushaltDueHint.textContent = `Aktuelle Serie in Todoist: „${task.due.string}“ (bleibt erhalten, solange du Datum/Zeit/Wiederholung nicht änderst).`;
+      el.haushaltDueHint.hidden = false;
+    } else {
+      el.haushaltDueHint.textContent = "";
+      el.haushaltDueHint.hidden = true;
+    }
+  } else {
+    state.haushaltDialogMode = "create";
+    state.haushaltEditingTask = null;
+    el.haushaltTaskDialogTitle.textContent = "Haushalts-Aufgabe anlegen";
+    el.haushaltTitleInput.value = prefillTitle;
+    el.haushaltDescInput.value = "";
+    setHaushaltPrioritySelection(1);
+    el.haushaltDateInput.value = "";
+    el.haushaltTimeInput.value = "";
+    el.haushaltRecurrenceSelect.value = "none";
+    state.haushaltInitialDueSig = "";
+    el.haushaltDueHint.textContent = "";
+    el.haushaltDueHint.hidden = true;
+  }
+
+  openDialog(el.haushaltTaskDialog);
+  el.haushaltTitleInput.focus();
+}
+
+async function saveHaushaltTaskForm(event) {
+  event.preventDefault();
+  if (!ensureConfigured("haushalt")) {
+    return;
+  }
+  const content = el.haushaltTitleInput.value.trim();
+  if (!content) {
+    el.haushaltFormError.textContent = "Bitte einen Titel eingeben.";
+    el.haushaltFormError.hidden = false;
+    el.haushaltTitleInput.focus();
+    return;
+  }
+
+  const description = el.haushaltDescInput.value;
+  const date = el.haushaltDateInput.value.trim();
+  const time = el.haushaltTimeInput.value.trim();
+  const recurrence = el.haushaltRecurrenceSelect.value;
+  const currentDueSig = JSON.stringify({ date, time, recurrence });
+  const isCreate = state.haushaltDialogMode === "create";
+  const dueChanged = !isCreate && currentDueSig !== state.haushaltInitialDueSig;
+
+  const payload = buildHaushaltTaskPayload({
+    content,
+    description,
+    priority: state.haushaltPriority,
+    date,
+    time,
+    recurrence,
+    dueChanged,
+    isCreate,
+  });
+
+  el.saveHaushaltTaskBtn.disabled = true;
+  try {
+    if (isCreate) {
+      const created = await createTask(
+        {
+          content: payload.content,
+          parentId: state.listIds.haushalt,
+          description: payload.description,
+          priority: payload.priority,
+          dueString: payload.due_string,
+          dueLang: payload.due_lang,
+          dueDate: payload.due_date,
+          dueDatetime: payload.due_datetime,
+        },
+        state.token
+      );
+      if (created && typeof created === "object") {
+        replaceTaskInState(created);
+      } else {
+        await refreshAllData({ includeCompleted: false });
+      }
+      el.taskInput.value = "";
+      el.haushaltTaskDialog.close();
+      renderActiveView();
+      showToast("Aufgabe angelegt.");
+    } else {
+      const updated = await updateTask(state.haushaltEditingTask.id, payload, state.token);
+      if (updated && typeof updated === "object") {
+        replaceTaskInState(updated);
+      } else {
+        await refreshAllData({ includeCompleted: false });
+      }
+      el.haushaltTaskDialog.close();
+      renderActiveView();
+      showToast("Aufgabe aktualisiert.");
+    }
+  } catch (error) {
+    el.haushaltFormError.textContent = `Fehler beim Speichern: ${error.message}`;
+    el.haushaltFormError.hidden = false;
+  } finally {
+    el.saveHaushaltTaskBtn.disabled = false;
+  }
 }
 
 async function applyShoppingDuePayload(payload, successToast) {
@@ -2175,6 +2647,52 @@ function wireEvents() {
   for (const btn of el.quickDateButtons) {
     btn.addEventListener("click", () => applyQuickDate(btn.dataset.quickDate));
   }
+
+  el.addWithDetailsBtn.addEventListener("click", () => {
+    openHaushaltTaskDialog(null, el.taskInput.value.trim());
+  });
+
+  el.rescheduleForm.addEventListener("submit", saveRescheduleForm);
+  el.clearRescheduleTimeBtn.addEventListener("click", () => {
+    el.rescheduleTimeInput.value = "";
+  });
+  for (const btn of el.rescheduleInstantButtons) {
+    btn.addEventListener("click", () => handleInstantReschedule(btn.dataset.instantDue));
+  }
+  el.rescheduleDialog.addEventListener("close", () => {
+    state.reschedulingTask = null;
+  });
+
+  el.haushaltTaskForm.addEventListener("submit", saveHaushaltTaskForm);
+  el.haushaltTitleInput.addEventListener("input", () => {
+    if (!el.haushaltFormError.hidden) {
+      el.haushaltFormError.hidden = true;
+      el.haushaltFormError.textContent = "";
+    }
+  });
+  el.clearHaushaltTimeBtn.addEventListener("click", () => {
+    el.haushaltTimeInput.value = "";
+  });
+  for (const btn of el.haushaltPriorityButtons) {
+    btn.addEventListener("click", () =>
+      setHaushaltPrioritySelection(Number(btn.dataset.prio))
+    );
+  }
+  for (const btn of el.haushaltDueButtons) {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.haushaltDue;
+      if (kind === "none") {
+        el.haushaltDateInput.value = "";
+        el.haushaltTimeInput.value = "";
+        el.haushaltRecurrenceSelect.value = "none";
+      } else {
+        el.haushaltDateInput.value = computeQuickDateString(kind);
+      }
+    });
+  }
+  el.haushaltTaskDialog.addEventListener("close", () => {
+    state.haushaltEditingTask = null;
+  });
 
   el.forceUpdateBtn.addEventListener("click", forceAppUpdate);
 
@@ -2344,7 +2862,7 @@ async function init() {
 
   registerServiceWorker();
 
-  const response = await fetch("./catalog.json?v=8", { cache: "no-store" });
+  const response = await fetch("./catalog.json?v=9", { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Katalog konnte nicht geladen werden.");
   }

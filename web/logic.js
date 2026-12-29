@@ -935,3 +935,260 @@ export function buildShoppingDueUpdatePayload({ date, time = "", recurrence = "n
 
   return { due_date: cleanDate };
 }
+
+export const TODOIST_PRIORITIES = [
+  { apiValue: 4, level: 1, label: "P1 · Sehr hoch", shortLabel: "P1", colorKey: "p1" },
+  { apiValue: 3, level: 2, label: "P2 · Hoch", shortLabel: "P2", colorKey: "p2" },
+  { apiValue: 2, level: 3, label: "P3 · Mittel", shortLabel: "P3", colorKey: "p3" },
+  { apiValue: 1, level: 4, label: "P4 · Normal", shortLabel: "P4", colorKey: "p4" },
+];
+
+export function getPriorityMeta(apiPriority) {
+  const num = Number.parseInt(apiPriority, 10);
+  return (
+    TODOIST_PRIORITIES.find((p) => p.apiValue === num) || TODOIST_PRIORITIES[3]
+  );
+}
+
+export function computeQuickDateString(kind, now = new Date()) {
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (kind === "tomorrow") {
+    target.setDate(target.getDate() + 1);
+  } else if (kind === "dayAfter") {
+    target.setDate(target.getDate() + 2);
+  } else if (kind === "saturday") {
+    const daysUntilSaturday = (6 - target.getDay() + 7) % 7 || 7;
+    target.setDate(target.getDate() + daysUntilSaturday);
+  } else if (kind === "monday" || kind === "nextWeek") {
+    const daysUntilMonday = (1 - target.getDay() + 7) % 7 || 7;
+    target.setDate(target.getDate() + daysUntilMonday);
+  }
+  return toLocalDateInputValue(target);
+}
+
+export function getTaskDueInfo(due, now = new Date()) {
+  const parsed = parseTodoistDueDate(due);
+  if (!parsed) {
+    return {
+      bucket: "none",
+      isOverdue: false,
+      isToday: false,
+      dayDiff: null,
+      hasTime: false,
+      dateObj: null,
+    };
+  }
+  const { dateObj, hasTime } = parsed;
+  const dayDiff = calendarDayDiff(dateObj, now);
+  const isToday = dayDiff === 0;
+  const isOverdue =
+    dayDiff < 0 || (dayDiff === 0 && hasTime && dateObj.getTime() < now.getTime());
+  const bucket = isOverdue ? "overdue" : isToday ? "today" : "upcoming";
+  return { bucket, isOverdue, isToday, dayDiff, hasTime, dateObj };
+}
+
+export function filterHaushaltTasks(tasks, filter = "all", now = new Date()) {
+  const list = tasks || [];
+  if (filter === "all") {
+    return [...list];
+  }
+  return list.filter((task) => {
+    const info = getTaskDueInfo(task?.due, now);
+    if (filter === "overdue") {
+      return info.isOverdue;
+    }
+    if (filter === "today") {
+      return info.isToday;
+    }
+    if (filter === "important") {
+      return getPriorityMeta(task?.priority).apiValue >= 3;
+    }
+    if (filter === "noDate") {
+      return info.bucket === "none";
+    }
+    return true;
+  });
+}
+
+export function getHaushaltFilterCounts(tasks, now = new Date()) {
+  const counts = { all: 0, overdue: 0, today: 0, important: 0, noDate: 0 };
+  for (const task of tasks || []) {
+    counts.all += 1;
+    const info = getTaskDueInfo(task?.due, now);
+    if (info.isOverdue) {
+      counts.overdue += 1;
+    }
+    if (info.isToday) {
+      counts.today += 1;
+    }
+    if (getPriorityMeta(task?.priority).apiValue >= 3) {
+      counts.important += 1;
+    }
+    if (info.bucket === "none") {
+      counts.noDate += 1;
+    }
+  }
+  return counts;
+}
+
+const BUCKET_RANK = {
+  overdue: 0,
+  today: 1,
+  upcoming: 2,
+  none: 3,
+};
+
+export function sortHaushaltTasks(tasks, now = new Date()) {
+  const decorated = (tasks || []).map((task) => ({
+    task,
+    info: getTaskDueInfo(task?.due, now),
+    prio: getPriorityMeta(task?.priority).apiValue,
+    order: task?.order ?? task?.child_order ?? 0,
+    title: String(task?.content || "").toLowerCase(),
+  }));
+
+  decorated.sort((a, b) => {
+    const bucketDiff = BUCKET_RANK[a.info.bucket] - BUCKET_RANK[b.info.bucket];
+    if (bucketDiff !== 0) {
+      return bucketDiff;
+    }
+
+    if (a.info.bucket !== "none") {
+      if (a.info.dayDiff !== b.info.dayDiff) {
+        return a.info.dayDiff - b.info.dayDiff;
+      }
+      if (a.prio !== b.prio) {
+        return b.prio - a.prio;
+      }
+      if (a.info.hasTime && b.info.hasTime) {
+        const timeDiff = a.info.dateObj.getTime() - b.info.dateObj.getTime();
+        if (timeDiff !== 0) {
+          return timeDiff;
+        }
+      } else if (a.info.hasTime !== b.info.hasTime) {
+        return a.info.hasTime ? -1 : 1;
+      }
+    } else if (a.prio !== b.prio) {
+      return b.prio - a.prio;
+    }
+
+    if (a.order !== b.order) {
+      return a.order - b.order;
+    }
+    return a.title.localeCompare(b.title, "de");
+  });
+
+  return decorated.map((entry) => entry.task);
+}
+
+const HAUSHALT_GROUPS = [
+  { id: "overdue", label: "Überfällig", tone: "danger" },
+  { id: "today", label: "Heute", tone: "success" },
+  { id: "upcoming", label: "Geplant", tone: "brand" },
+  { id: "none", label: "Ohne Datum", tone: "muted" },
+];
+
+export function groupHaushaltTasks(tasks, now = new Date()) {
+  const sorted = sortHaushaltTasks(tasks, now);
+  const buckets = { overdue: [], today: [], upcoming: [], none: [] };
+  for (const task of sorted) {
+    const info = getTaskDueInfo(task?.due, now);
+    buckets[info.bucket].push(task);
+  }
+  return HAUSHALT_GROUPS.filter((g) => buckets[g.id].length > 0).map((g) => ({
+    ...g,
+    tasks: buckets[g.id],
+  }));
+}
+
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const LINK_TOKEN_RE = /\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]+)/gi;
+const TRAILING_PUNCT_RE = /[.,;:!?)]+$/;
+
+export function parseTextWithLinks(text) {
+  const raw = typeof text === "string" ? text : "";
+  if (!raw) {
+    return [];
+  }
+  const tokens = [];
+  let lastIndex = 0;
+  LINK_TOKEN_RE.lastIndex = 0;
+  let match;
+  while ((match = LINK_TOKEN_RE.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ type: "text", value: raw.slice(lastIndex, match.index) });
+    }
+    if (match[1] && match[2]) {
+      if (isSafeHttpUrl(match[2])) {
+        tokens.push({ type: "link", label: match[1], href: match[2] });
+      } else {
+        tokens.push({ type: "text", value: match[0] });
+      }
+    } else if (match[3]) {
+      let url = match[3];
+      let trailing = "";
+      const punctMatch = TRAILING_PUNCT_RE.exec(url);
+      if (punctMatch) {
+        trailing = punctMatch[0];
+        url = url.slice(0, -trailing.length);
+      }
+      if (isSafeHttpUrl(url)) {
+        tokens.push({ type: "link", label: url, href: url });
+      } else {
+        tokens.push({ type: "text", value: match[3] });
+        trailing = "";
+      }
+      if (trailing) {
+        tokens.push({ type: "text", value: trailing });
+      }
+    }
+    lastIndex = LINK_TOKEN_RE.lastIndex;
+  }
+  if (lastIndex < raw.length) {
+    tokens.push({ type: "text", value: raw.slice(lastIndex) });
+  }
+  return tokens;
+}
+
+export function buildHaushaltTaskPayload({
+  content,
+  description = "",
+  priority = 1,
+  date = "",
+  time = "",
+  recurrence = "none",
+  dueChanged = false,
+  isCreate = false,
+} = {}) {
+  const cleanPrio = getPriorityMeta(priority).apiValue;
+  const payload = {
+    content: String(content || "").trim(),
+    description: String(description ?? ""),
+    priority: cleanPrio,
+  };
+
+  const cleanDate = String(date || "").trim();
+  if (isCreate) {
+    if (cleanDate) {
+      Object.assign(
+        payload,
+        buildShoppingDueUpdatePayload({ date: cleanDate, time, recurrence })
+      );
+    }
+  } else if (dueChanged) {
+    Object.assign(
+      payload,
+      buildShoppingDueUpdatePayload({ date: cleanDate, time, recurrence })
+    );
+  }
+
+  return payload;
+}

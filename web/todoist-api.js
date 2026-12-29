@@ -136,7 +136,17 @@ export function fetchTask(taskId, token) {
 }
 
 export function createTask(
-  { content, parentId, projectId, description, priority, dueString, dueDate, dueDatetime },
+  {
+    content,
+    parentId,
+    projectId,
+    description,
+    priority,
+    dueString,
+    dueLang,
+    dueDate,
+    dueDatetime,
+  },
   token
 ) {
   const body = { content };
@@ -154,6 +164,9 @@ export function createTask(
   }
   if (dueString) {
     body.due_string = dueString;
+  }
+  if (dueLang) {
+    body.due_lang = dueLang;
   }
   if (dueDate) {
     body.due_date = dueDate;
