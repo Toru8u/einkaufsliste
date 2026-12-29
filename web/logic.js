@@ -469,3 +469,309 @@ export function shouldTriggerAutoRefresh({
   }
   return nowMs - lastSyncMs >= cooldownMs;
 }
+
+export const LIST_ROLES = {
+  shopping: {
+    id: "shopping",
+    label: "Einkaufen",
+    icon: "🛍️",
+    defaultTitle: "🛍️ Einkaufen",
+    keywords: SHOPPING_KEYWORDS.concat(["🛍"]),
+    defaultDescription: "⚠️ Nicht dauerhaft erledigen",
+    required: true,
+  },
+  haushalt: {
+    id: "haushalt",
+    label: "Haushalt",
+    icon: "🧼",
+    defaultTitle: "🧼 Haushalt",
+    keywords: ["haushalt", "todo", "aufgaben", "🧼", "✅", "🏠"],
+    defaultDescription: "",
+    required: false,
+  },
+  essensplan: {
+    id: "essensplan",
+    label: "Essensplan",
+    icon: "👩‍🍳",
+    defaultTitle: "👩‍🍳 Essensplan",
+    keywords: ["essen", "wochenplan", "rezept", "kochen", "meal", "👩‍🍳", "🍽"],
+    defaultDescription: "",
+    required: false,
+  },
+};
+
+export const CONFIG_START_MARKER = "[einkaufsliste-config:v1]";
+export const CONFIG_END_MARKER = "[/einkaufsliste-config]";
+
+const FORBIDDEN_CONFIG_KEYS = new Set(["token", "apiToken", "api_token"]);
+const CONFIG_BLOCK_RE = new RegExp(
+  `(?:\\r?\\n)*---\\r?\\n\\s*\\[einkaufsliste-config:v1\\][\\s\\S]*?\\[/einkaufsliste-config\\]|\\s*\\[einkaufsliste-config:v1\\][\\s\\S]*?\\[/einkaufsliste-config\\]`,
+  "g"
+);
+
+function candidateMatchesRole(candidate, roleDef) {
+  const lowered = String(candidate?.content || "").toLowerCase();
+  return roleDef.keywords.some((kw) => lowered.includes(kw.toLowerCase()));
+}
+
+function getCandidateRoleBucket(candidate, roleDef, preferredProjId) {
+  const hasKeyword = candidateMatchesRole(candidate, roleDef);
+  const sameProject =
+    Boolean(preferredProjId) &&
+    String(candidate?.projectId || "") === preferredProjId;
+  if (hasKeyword && sameProject) {
+    return 0;
+  }
+  if (hasKeyword) {
+    return 1;
+  }
+  if (sameProject) {
+    return 2;
+  }
+  return 3;
+}
+
+export function sortCandidatesForRole(candidates, role, preferredProjectId = "") {
+  const roleDef = LIST_ROLES[role] || LIST_ROLES.shopping;
+  const preferredProjId = String(preferredProjectId || "").trim();
+
+  return [...(candidates || [])].sort((a, b) => {
+    const aBucket = getCandidateRoleBucket(a, roleDef, preferredProjId);
+    const bBucket = getCandidateRoleBucket(b, roleDef, preferredProjId);
+    if (aBucket !== bBucket) {
+      return aBucket - bBucket;
+    }
+    const aCount = a.subtaskCount || 0;
+    const bCount = b.subtaskCount || 0;
+    if (aCount !== bCount) {
+      return bCount - aCount;
+    }
+    const projCmp = String(a.projectName || "")
+      .toLowerCase()
+      .localeCompare(String(b.projectName || "").toLowerCase(), "de");
+    if (projCmp !== 0) {
+      return projCmp;
+    }
+    return String(a.content || "")
+      .toLowerCase()
+      .localeCompare(String(b.content || "").toLowerCase(), "de");
+  });
+}
+
+export function findBestCandidateForRole(
+  candidates,
+  role,
+  excludeIds = [],
+  preferredProjectId = ""
+) {
+  const roleDef = LIST_ROLES[role];
+  if (!roleDef) {
+    return null;
+  }
+  const excluded = new Set((excludeIds || []).map((id) => String(id)));
+  const sorted = sortCandidatesForRole(candidates, role, preferredProjectId);
+  for (const candidate of sorted) {
+    if (excluded.has(String(candidate.taskId || ""))) {
+      continue;
+    }
+    if (candidateMatchesRole(candidate, roleDef)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function sanitizeSyncedConfig(rawConfig, catalog) {
+  const source = rawConfig && typeof rawConfig === "object" ? rawConfig : {};
+  const lists = source.lists && typeof source.lists === "object" ? source.lists : {};
+  return {
+    v: 1,
+    updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : "",
+    lists: {
+      haushalt: String(lists.haushalt || "").trim(),
+      essensplan: String(lists.essensplan || "").trim(),
+    },
+    categoryOrder: normalizeCategoryOrder(source.categoryOrder, catalog),
+    favorites: normalizeQuickAddItems(source.favorites, catalog),
+    autoSort: parseBoolPref(source.autoSort, false),
+  };
+}
+
+function stripForbiddenKeys(value) {
+  if (Array.isArray(value)) {
+    return value.map(stripForbiddenKeys);
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_CONFIG_KEYS.has(k)) {
+      continue;
+    }
+    clean[k] = stripForbiddenKeys(v);
+  }
+  return clean;
+}
+
+export function parseConfigFromDescription(description) {
+  if (typeof description !== "string" || !description) {
+    return null;
+  }
+  const startIdx = description.indexOf(CONFIG_START_MARKER);
+  if (startIdx === -1) {
+    return null;
+  }
+  const contentStart = startIdx + CONFIG_START_MARKER.length;
+  const endIdx = description.indexOf(CONFIG_END_MARKER, contentStart);
+  if (endIdx === -1) {
+    return null;
+  }
+  const jsonText = description.slice(contentStart, endIdx).trim();
+  if (!jsonText) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(jsonText);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? stripForbiddenKeys(parsed)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function mergeConfigIntoDescription(existingDescription, configObj) {
+  const safeConfig = stripForbiddenKeys(configObj || {});
+  const json = JSON.stringify(safeConfig);
+  const block = `${CONFIG_START_MARKER}\n${json}\n${CONFIG_END_MARKER}`;
+
+  const raw = typeof existingDescription === "string" ? existingDescription : "";
+  const cleaned = raw.replace(CONFIG_BLOCK_RE, "").trimEnd();
+  if (!cleaned.trim()) {
+    return block;
+  }
+  return `${cleaned}\n\n---\n${block}`;
+}
+
+export function partitionTasksByParent(allTasks, listIds) {
+  const ids = {
+    shopping: String(listIds?.shopping || "").trim(),
+    haushalt: String(listIds?.haushalt || "").trim(),
+    essensplan: String(listIds?.essensplan || "").trim(),
+  };
+
+  const parents = {
+    shopping: null,
+    haushalt: null,
+    essensplan: null,
+  };
+  const tasksByTab = {
+    shopping: [],
+    haushalt: [],
+    essensplan: [],
+  };
+
+  const roles = ["shopping", "haushalt", "essensplan"];
+  for (const task of allTasks || []) {
+    const taskId = String(task?.id || "");
+    const parentId = String(task?.parent_id || "");
+    for (const role of roles) {
+      if (!ids[role]) {
+        continue;
+      }
+      if (taskId === ids[role]) {
+        parents[role] = task;
+      } else if (parentId === ids[role]) {
+        tasksByTab[role].push(task);
+      }
+    }
+  }
+
+  for (const role of roles) {
+    tasksByTab[role].sort(
+      (a, b) => (a.order ?? a.child_order ?? 0) - (b.order ?? b.child_order ?? 0)
+    );
+  }
+
+  return { parents, tasksByTab };
+}
+
+export function normalizeCompletedTasks(rawItems, parentTaskId) {
+  const targetParent = String(parentTaskId || "").trim();
+  if (!targetParent) {
+    return [];
+  }
+
+  const seen = new Set();
+  const result = [];
+  for (const item of rawItems || []) {
+    const itemId = item?.id !== undefined && item?.id !== null ? String(item.id) : "";
+    if (!itemId) {
+      continue;
+    }
+    if (String(item.parent_id || "") !== targetParent) {
+      continue;
+    }
+    if (itemId === targetParent || !item.completed_at) {
+      continue;
+    }
+    if (seen.has(itemId)) {
+      continue;
+    }
+    seen.add(itemId);
+    result.push({
+      id: itemId,
+      content: String(item.content || ""),
+      parent_id: String(item.parent_id || ""),
+      completed_at: String(item.completed_at || ""),
+      description: String(item.description || ""),
+      due: item.due || null,
+      priority: item.priority,
+    });
+  }
+
+  result.sort((a, b) => {
+    const ta = Date.parse(a.completed_at);
+    const tb = Date.parse(b.completed_at);
+    if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+      return tb - ta;
+    }
+    if (a.completed_at === b.completed_at) {
+      return 0;
+    }
+    return a.completed_at < b.completed_at ? 1 : -1;
+  });
+
+  return result;
+}
+
+export function hasExplicitQuantity(text) {
+  const cleaned = stripEmojis(text);
+  return Boolean(cleaned) && LEADING_QTY_RE.test(cleaned);
+}
+
+export function planShoppingAddAction(
+  inputText,
+  completedTasks,
+  catalog,
+  customEmojis = null
+) {
+  const targetContent = addProductEmoji(inputText, catalog, customEmojis);
+  const targetNorm = normalizeItemName(inputText);
+  if (!targetNorm) {
+    return { type: "create", content: targetContent };
+  }
+
+  const match = (completedTasks || []).find(
+    (task) => normalizeItemName(task?.content || "") === targetNorm
+  );
+  if (match) {
+    return {
+      type: "reopen",
+      task: match,
+      updatedContent: match.content === targetContent ? null : targetContent,
+    };
+  }
+  return { type: "create", content: targetContent };
+}

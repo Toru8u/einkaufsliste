@@ -1,58 +1,112 @@
 import {
+  LIST_ROLES,
   addProductEmoji,
   buildCustomEmojiMap,
   categorizeItem,
   chipLabel,
   filterCandidates,
+  findBestCandidateForRole,
   formatItemForList,
   getAutocompleteSuggestions,
   hasEmoji,
   incrementItemQuantity,
+  mergeConfigIntoDescription,
   normalizeCategoryOrder,
+  normalizeCompletedTasks,
   normalizeItemName,
   normalizeQuickAddItems,
   parseBoolPref,
+  parseConfigFromDescription,
+  partitionTasksByParent,
+  planShoppingAddAction,
   prepareCatalog,
+  sanitizeSyncedConfig,
   shouldTriggerAutoRefresh,
-  sortShoppingListCandidates,
+  sortCandidatesForRole,
   sortTasks,
 } from "./logic.js";
-
-const TODOIST_API_BASE_URL = "https://api.todoist.com/api/v1";
-const TODOIST_SYNC_URL = `${TODOIST_API_BASE_URL}/sync`;
-const TODOIST_COMPLETED_URL = `${TODOIST_API_BASE_URL}/tasks/completed/by_completion_date`;
+import {
+  closeTask,
+  createTask,
+  deleteTask as apiDeleteTask,
+  fetchAllCompletedSubtaskIds,
+  fetchAllTasks,
+  fetchProjects,
+  fetchRecentCompletedByParents,
+  fetchTask,
+  randomUuid,
+  reopenTask,
+  syncCommands,
+  updateTask,
+} from "./todoist-api.js";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
-  taskId: "einkaufsliste.shopping_task_id",
+  shoppingTaskId: "einkaufsliste.shopping_task_id",
+  haushaltTaskId: "einkaufsliste.haushalt_task_id",
+  essensplanTaskId: "einkaufsliste.essensplan_task_id",
   categoryOrder: "einkaufsliste.category_order",
   quickAddItems: "einkaufsliste.quick_add_items",
   autoSort: "einkaufsliste.auto_sort",
   autoRefresh: "einkaufsliste.auto_refresh",
+  configUpdatedAt: "einkaufsliste.config_updated_at",
+  activeTab: "einkaufsliste.active_tab",
 };
 
-const MAX_SYNC_COMMANDS = 100;
-const MAX_WINDOW_DAYS = 89;
+const TAB_ORDER = ["shopping", "haushalt", "essensplan"];
 
 const state = {
   catalog: null,
   token: "",
-  shoppingTaskId: "",
+  activeTab: "shopping",
+  listIds: {
+    shopping: "",
+    haushalt: "",
+    essensplan: "",
+  },
+  allTasks: [],
+  parentTasks: {
+    shopping: null,
+    haushalt: null,
+    essensplan: null,
+  },
+  tasksByTab: {
+    shopping: [],
+    haushalt: [],
+    essensplan: [],
+  },
+  completedByTab: {
+    shopping: [],
+    haushalt: [],
+    essensplan: [],
+  },
   categoryOrder: [],
   quickAddItems: [],
-  tasks: [],
+  autoSort: false,
+  autoRefresh: false,
+  configUpdatedAt: "",
+  lastSyncAt: 0,
+  isAutoRefreshing: false,
+  isDeletingCompleted: false,
+  isSyncingConfig: false,
+  toastTimer: null,
+
+  // Dialog working state
+  projects: [],
   candidates: [],
-  selectedCandidateId: "",
+  draftListIds: {
+    shopping: "",
+    haushalt: "",
+    essensplan: "",
+  },
+  pendingRemoteConfig: null,
+  pickerRole: null,
+  createFormRole: null,
   workingFavorites: [],
   editingFavoriteIndex: null,
   workingCategories: [],
   editingTask: null,
-  autoSort: false,
-  autoRefresh: false,
-  lastSyncAt: 0,
-  isAutoRefreshing: false,
-  isDeletingCompleted: false,
-  toastTimer: null,
+  editingTaskRole: "shopping",
 };
 
 const el = {
@@ -67,26 +121,47 @@ const el = {
   menuFavoritesBtn: document.getElementById("menuFavoritesBtn"),
   menuCategoriesBtn: document.getElementById("menuCategoriesBtn"),
   menuCleanupBtn: document.getElementById("menuCleanupBtn"),
+  menuShoppingDivider: document.getElementById("menuShoppingDivider"),
   menuAutoSortBtn: document.getElementById("menuAutoSortBtn"),
   menuAutoRefreshBtn: document.getElementById("menuAutoRefreshBtn"),
   menuAboutBtn: document.getElementById("menuAboutBtn"),
   addForm: document.getElementById("addForm"),
   taskInput: document.getElementById("taskInput"),
+  addSubmitBtn: document.getElementById("addSubmitBtn"),
   suggestionsRow: document.getElementById("suggestionsRow"),
   quickAddRow: document.getElementById("quickAddRow"),
   emptyState: document.getElementById("emptyState"),
+  emptyIcon: document.getElementById("emptyIcon"),
+  emptyTitle: document.getElementById("emptyTitle"),
+  emptyDesc: document.getElementById("emptyDesc"),
   emptySetupBtn: document.getElementById("emptySetupBtn"),
   taskList: document.getElementById("taskList"),
+  completedSection: document.getElementById("completedSection"),
+  completedSummary: document.getElementById("completedSummary"),
+  completedList: document.getElementById("completedList"),
   toast: document.getElementById("toast"),
+
+  tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
+  badges: {
+    shopping: document.getElementById("badgeShopping"),
+    haushalt: document.getElementById("badgeHaushalt"),
+    essensplan: document.getElementById("badgeEssensplan"),
+  },
 
   connectionDialog: document.getElementById("connectionDialog"),
   tokenInput: document.getElementById("tokenInput"),
   toggleTokenBtn: document.getElementById("toggleTokenBtn"),
   loadCandidatesBtn: document.getElementById("loadCandidatesBtn"),
   connectionStatus: document.getElementById("connectionStatus"),
+  listSlotsContainer: document.getElementById("listSlotsContainer"),
+  pickerPanel: document.getElementById("pickerPanel"),
+  pickerTitle: document.getElementById("pickerTitle"),
+  pickerCloseBtn: document.getElementById("pickerCloseBtn"),
   candidateFilterInput: document.getElementById("candidateFilterInput"),
   candidatesList: document.getElementById("candidatesList"),
   taskIdInput: document.getElementById("taskIdInput"),
+  haushaltTaskIdInput: document.getElementById("haushaltTaskIdInput"),
+  essensplanTaskIdInput: document.getElementById("essensplanTaskIdInput"),
   saveConnectionBtn: document.getElementById("saveConnectionBtn"),
 
   favoritesDialog: document.getElementById("favoritesDialog"),
@@ -114,6 +189,8 @@ const el = {
   aboutGithubLink: document.getElementById("aboutGithubLink"),
 
   editTaskDialog: document.getElementById("editTaskDialog"),
+  editTaskDialogTitle: document.getElementById("editTaskDialogTitle"),
+  editTaskLabel: document.getElementById("editTaskLabel"),
   editTaskForm: document.getElementById("editTaskForm"),
   editTaskInput: document.getElementById("editTaskInput"),
   editTaskError: document.getElementById("editTaskError"),
@@ -121,7 +198,23 @@ const el = {
 };
 
 function isConfigured() {
-  return Boolean(state.token.trim() && state.shoppingTaskId.trim());
+  return Boolean(state.token.trim() && state.listIds.shopping.trim());
+}
+
+function isTabLinked(tab = state.activeTab) {
+  return Boolean(state.token.trim() && state.listIds[tab]?.trim());
+}
+
+function getActiveListId() {
+  return state.listIds[state.activeTab] || "";
+}
+
+function getActiveTasks() {
+  return state.tasksByTab[state.activeTab] || [];
+}
+
+function getActiveCompleted() {
+  return state.completedByTab[state.activeTab] || [];
 }
 
 function showToast(message) {
@@ -168,118 +261,6 @@ function writeStringStorage(key, value) {
   }
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function randomUuid() {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-async function todoistRequest(
-  pathOrUrl,
-  { method = "GET", token = state.token, params = null, body = null, maxRetries = 3 } = {}
-) {
-  const url = new URL(
-    pathOrUrl.startsWith("http") ? pathOrUrl : `${TODOIST_API_BASE_URL}${pathOrUrl}`
-  );
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
-      }
-    }
-  }
-
-  const headers = {
-    Authorization: `Bearer ${token}`,
-  };
-  let payload;
-  if (body !== null) {
-    headers["Content-Type"] = "application/json";
-    payload = JSON.stringify(body);
-  }
-
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const response = await fetch(url.toString(), {
-      method,
-      headers,
-      body: payload,
-    });
-    if (response.status === 429 && attempt < maxRetries) {
-      const retryAfter = Number.parseFloat(response.headers.get("Retry-After") || "");
-      const delaySec = Number.isFinite(retryAfter) ? retryAfter : 2 ** (attempt + 1);
-      await sleep(delaySec * 1000);
-      continue;
-    }
-    if (!response.ok) {
-      let detail = "";
-      try {
-        detail = await response.text();
-      } catch {
-        detail = "";
-      }
-      throw new Error(`Todoist HTTP ${response.status}${detail ? `: ${detail.slice(0, 120)}` : ""}`);
-    }
-    if (response.status === 204) {
-      return null;
-    }
-    const text = await response.text();
-    return text ? JSON.parse(text) : null;
-  }
-  throw new Error("Maximale Anzahl an Todoist-Wiederholungen überschritten.");
-}
-
-async function fetchPaginated(path, token) {
-  const items = [];
-  let cursor = null;
-  while (true) {
-    const data = await todoistRequest(path, {
-      token,
-      params: { limit: 200, cursor },
-    });
-    if (Array.isArray(data)) {
-      items.push(...data);
-      break;
-    }
-    if (data && Array.isArray(data.results)) {
-      items.push(...data.results);
-      cursor = data.next_cursor || null;
-      if (!cursor) {
-        break;
-      }
-      continue;
-    }
-    break;
-  }
-  return items;
-}
-
-async function syncCommands(commands, token = state.token) {
-  for (let start = 0; start < commands.length; start += MAX_SYNC_COMMANDS) {
-    const batch = commands.slice(start, start + MAX_SYNC_COMMANDS);
-    const data = await todoistRequest(TODOIST_SYNC_URL, {
-      method: "POST",
-      token,
-      body: { commands: batch },
-    });
-    const syncStatus = (data && data.sync_status) || {};
-    for (const cmd of batch) {
-      const status = syncStatus[cmd.uuid];
-      if (status === "ok") {
-        continue;
-      }
-      if (cmd.type === "item_delete" && typeof status === "object" && status?.http_code === 404) {
-        continue;
-      }
-      throw new Error(`Todoist ${cmd.type} fehlgeschlagen: ${JSON.stringify(status)}`);
-    }
-  }
-}
-
 function getCustomEmojis() {
   return buildCustomEmojiMap(state.quickAddItems);
 }
@@ -303,7 +284,6 @@ function setupDialogDismissSupport() {
       closeBtn.addEventListener("click", () => dialog.close());
     }
 
-    // Fallback for browsers without <dialog closedby="any"> support (e.g. Safari).
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       dialog.addEventListener("click", (event) => {
         if (event.target !== dialog) {
@@ -323,9 +303,123 @@ function setupDialogDismissSupport() {
   }
 }
 
+function formatDueBadge(due) {
+  if (!due) {
+    return "";
+  }
+  const dateStr = due.datetime || due.date || "";
+  if (due.string && due.is_recurring) {
+    return `🔁 ${due.string}`;
+  }
+  if (!dateStr) {
+    return due.string || "";
+  }
+  const hasTime = typeof dateStr === "string" && dateStr.includes("T");
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) {
+    return due.string || dateStr;
+  }
+  const opts = hasTime
+    ? { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }
+    : { weekday: "short", day: "2-digit", month: "2-digit" };
+  return parsed.toLocaleDateString("de-DE", opts);
+}
+
+function getHeaderTitleForTab(tab) {
+  const parent = state.parentTasks[tab];
+  if (parent?.content) {
+    return parent.content;
+  }
+  return LIST_ROLES[tab]?.defaultTitle || "Einkaufsliste";
+}
+
+function getHeaderSubtitleForTab(tab) {
+  if (!isConfigured()) {
+    return "Nicht verbunden";
+  }
+  if (!isTabLinked(tab)) {
+    return "Noch nicht verknüpft";
+  }
+  const parent = state.parentTasks[tab];
+  if (tab === "shopping" && parent?.due?.date) {
+    const formatted = formatDueBadge(parent.due);
+    if (formatted) {
+      return formatted;
+    }
+  }
+  const openCount = (state.tasksByTab[tab] || []).length;
+  const completedCount = (state.completedByTab[tab] || []).length;
+  if (openCount === 0 && completedCount === 0) {
+    return `Todoist ${LIST_ROLES[tab].label}`;
+  }
+  return `${openCount} offen${completedCount ? ` · ${completedCount} erledigt` : ""}`;
+}
+
+function updateHeaderAndChrome() {
+  const tab = state.activeTab;
+  const isShopping = tab === "shopping";
+
+  el.listTitle.textContent = getHeaderTitleForTab(tab);
+  el.listSubtitle.textContent = getHeaderSubtitleForTab(tab);
+
+  el.sortBtn.hidden = !isShopping;
+  el.menuSortBtn.hidden = !isShopping;
+  el.menuFavoritesBtn.hidden = !isShopping;
+  el.menuCategoriesBtn.hidden = !isShopping;
+  el.menuAutoSortBtn.hidden = !isShopping;
+  el.menuShoppingDivider.hidden = false;
+
+  const listLabel = LIST_ROLES[tab]?.label || "Liste";
+  el.menuCleanupBtn.textContent = `🧹 Erledigte löschen (${listLabel})`;
+
+  if (isShopping) {
+    el.taskInput.placeholder = "Artikel hinzufügen (z. B. Milch)...";
+    el.taskInput.setAttribute("aria-label", "Artikel hinzufügen");
+  } else if (tab === "haushalt") {
+    el.taskInput.placeholder = "Haushalts-Aufgabe hinzufügen...";
+    el.taskInput.setAttribute("aria-label", "Haushalts-Aufgabe hinzufügen");
+  } else {
+    el.taskInput.placeholder = "Gericht / Idee hinzufügen...";
+    el.taskInput.setAttribute("aria-label", "Gericht hinzufügen");
+  }
+
+  const linked = isTabLinked(tab);
+  el.addForm.hidden = !linked;
+  el.quickAddRow.hidden = !(isShopping && linked);
+  if (!isShopping || !linked) {
+    el.suggestionsRow.hidden = true;
+  }
+
+  for (const btn of el.tabButtons) {
+    const btnTab = btn.dataset.tab;
+    if (btnTab === tab) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
+  }
+
+  for (const role of TAB_ORDER) {
+    const badge = el.badges[role];
+    const count = isTabLinked(role) ? (state.tasksByTab[role] || []).length : 0;
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
+}
+
+function renderSettingsToggles() {
+  el.menuAutoSortBtn.setAttribute("aria-checked", String(state.autoSort));
+  el.menuAutoRefreshBtn.setAttribute("aria-checked", String(state.autoRefresh));
+}
+
 function renderQuickAddBar() {
+  if (state.activeTab !== "shopping" || !isTabLinked("shopping")) {
+    el.quickAddRow.innerHTML = "";
+    return;
+  }
   const customEmojis = getCustomEmojis();
-  const existingSet = new Set(state.tasks.map((t) => normalizeItemName(t.content)));
+  const shoppingTasks = state.tasksByTab.shopping || [];
+  const existingSet = new Set(shoppingTasks.map((t) => normalizeItemName(t.content)));
   el.quickAddRow.innerHTML = "";
 
   for (const item of state.quickAddItems) {
@@ -353,12 +447,17 @@ function renderQuickAddBar() {
 }
 
 function renderSuggestions() {
+  if (state.activeTab !== "shopping" || !isTabLinked("shopping")) {
+    el.suggestionsRow.innerHTML = "";
+    el.suggestionsRow.hidden = true;
+    return;
+  }
   const query = el.taskInput.value || "";
   const suggestions = getAutocompleteSuggestions(
     query,
     state.quickAddItems,
     state.catalog,
-    state.tasks.map((t) => t.content),
+    (state.tasksByTab.shopping || []).map((t) => t.content),
     getCustomEmojis()
   );
   el.suggestionsRow.innerHTML = "";
@@ -375,7 +474,7 @@ function renderSuggestions() {
       if (!ensureConfigured()) {
         return;
       }
-      await addTaskText(suggestion);
+      await addShoppingItemText(suggestion, { enrich: false });
       el.taskInput.value = "";
       renderSuggestions();
       el.taskInput.focus();
@@ -385,48 +484,81 @@ function renderSuggestions() {
   el.suggestionsRow.hidden = false;
 }
 
-function renderTasks() {
-  el.taskList.innerHTML = "";
+function renderEmptyState() {
   if (!isConfigured()) {
+    el.emptyIcon.textContent = "🛒";
+    el.emptyTitle.textContent = "Todoist ist noch nicht eingerichtet";
+    el.emptyDesc.textContent =
+      "Hinterlege deinen Todoist API-Token lokal im Browser und verknüpfe deine Einkaufsliste (sowie optional Haushalt und Essensplan).";
+    el.emptySetupBtn.textContent = "Todoist jetzt einrichten";
     el.emptyState.hidden = false;
-    renderQuickAddBar();
-    return;
+    return true;
   }
+
+  if (!isTabLinked(state.activeTab)) {
+    const role = LIST_ROLES[state.activeTab];
+    el.emptyIcon.textContent = role.icon;
+    el.emptyTitle.textContent = `${role.label} ist noch nicht verknüpft`;
+    el.emptyDesc.textContent = `Wähle eine bestehende Todoist-Aufgabe für „${role.label}“ aus oder lege sie direkt neu in Todoist an.`;
+    el.emptySetupBtn.textContent = "Jetzt verknüpfen oder anlegen";
+    el.emptyState.hidden = false;
+    return true;
+  }
+
   el.emptyState.hidden = true;
+  return false;
+}
 
-  if (!state.tasks.length) {
-    const emptyHint = document.createElement("li");
-    emptyHint.className = "hint";
-    emptyHint.style.textAlign = "center";
-    emptyHint.style.padding = "18px 8px";
-    emptyHint.textContent = "Keine offenen Artikel auf dieser Einkaufsliste.";
-    el.taskList.appendChild(emptyHint);
-    renderQuickAddBar();
-    return;
-  }
+function buildOpenTaskCard(task, tab) {
+  const li = document.createElement("li");
+  li.className = "task-card";
 
-  for (const task of state.tasks) {
+  const checkBtn = document.createElement("button");
+  checkBtn.type = "button";
+  checkBtn.className = "check-btn";
+  checkBtn.title = "Abhaken";
+  checkBtn.setAttribute("aria-label", `Abhaken: ${task.content}`);
+  checkBtn.textContent = "✓";
+  checkBtn.addEventListener("click", () => handleCompleteTask(task, tab));
+
+  const main = document.createElement("div");
+  main.className = "task-main";
+
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = task.content;
+  main.appendChild(title);
+
+  if (tab === "shopping") {
     const category = categorizeItem(task.content, state.catalog);
-
-    const li = document.createElement("li");
-    li.className = "task-card";
-
-    const main = document.createElement("div");
-    main.className = "task-main";
-
-    const title = document.createElement("div");
-    title.className = "task-title";
-    title.textContent = task.content;
-
     const cat = document.createElement("div");
     cat.className = "task-category";
     cat.textContent = `${category.emoji} ${category.label}`;
+    main.appendChild(cat);
+  } else {
+    const dueLabel = formatDueBadge(task.due);
+    const desc = String(task.description || "").trim();
+    if (dueLabel) {
+      const meta = document.createElement("div");
+      meta.className = "task-meta";
+      const dueBadge = document.createElement("span");
+      dueBadge.className = "task-due-badge";
+      dueBadge.textContent = dueLabel;
+      meta.appendChild(dueBadge);
+      main.appendChild(meta);
+    }
+    if (desc) {
+      const preview = document.createElement("div");
+      preview.className = "task-desc-preview";
+      preview.textContent = desc.replace(/\s+/g, " ");
+      main.appendChild(preview);
+    }
+  }
 
-    main.append(title, cat);
+  const actions = document.createElement("div");
+  actions.className = "task-actions";
 
-    const actions = document.createElement("div");
-    actions.className = "task-actions";
-
+  if (tab === "shopping") {
     const incBtn = document.createElement("button");
     incBtn.type = "button";
     incBtn.className = "icon-btn";
@@ -434,74 +566,287 @@ function renderTasks() {
     incBtn.setAttribute("aria-label", `Menge erhöhen: ${task.content}`);
     incBtn.textContent = "+";
     incBtn.addEventListener("click", () => incrementTaskQuantity(task));
-
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "icon-btn";
-    editBtn.title = "Bearbeiten";
-    editBtn.setAttribute("aria-label", `Bearbeiten: ${task.content}`);
-    editBtn.textContent = "✎";
-    editBtn.addEventListener("click", () => openEditTaskDialog(task));
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "icon-btn";
-    delBtn.title = "Entfernen";
-    delBtn.setAttribute("aria-label", `Entfernen: ${task.content}`);
-    delBtn.textContent = "🗑";
-    delBtn.addEventListener("click", () => deleteTask(task));
-
-    actions.append(incBtn, editBtn, delBtn);
-    li.append(main, actions);
-    el.taskList.appendChild(li);
+    actions.appendChild(incBtn);
   }
 
-  renderQuickAddBar();
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "icon-btn";
+  editBtn.title = "Bearbeiten";
+  editBtn.setAttribute("aria-label", `Bearbeiten: ${task.content}`);
+  editBtn.textContent = "✎";
+  editBtn.addEventListener("click", () => openEditTaskDialog(task, tab));
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "icon-btn";
+  delBtn.title = "Endgültig entfernen";
+  delBtn.setAttribute("aria-label", `Entfernen: ${task.content}`);
+  delBtn.textContent = "🗑";
+  delBtn.addEventListener("click", () => handleDeleteTask(task, tab));
+
+  actions.append(editBtn, delBtn);
+  li.append(checkBtn, main, actions);
+  return li;
 }
 
-async function loadShoppingTaskMeta() {
+function buildCompletedTaskCard(item, tab) {
+  const li = document.createElement("li");
+  li.className = "task-card is-completed";
+
+  const checkBtn = document.createElement("button");
+  checkBtn.type = "button";
+  checkBtn.className = "check-btn is-checked";
+  checkBtn.title = "Wieder aktivieren";
+  checkBtn.setAttribute("aria-label", `Wieder aktivieren: ${item.content}`);
+  checkBtn.textContent = "✓";
+  checkBtn.addEventListener("click", () => handleReopenTask(item, tab));
+
+  const main = document.createElement("div");
+  main.className = "task-main";
+  main.title = "Tippen zum Wieder-Aktivieren";
+  main.addEventListener("click", () => handleReopenTask(item, tab));
+
+  const title = document.createElement("div");
+  title.className = "task-title";
+  title.textContent = item.content;
+  main.appendChild(title);
+
+  const actions = document.createElement("div");
+  actions.className = "task-actions";
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "icon-btn icon-btn-subtle";
+  delBtn.title = "Endgültig löschen";
+  delBtn.setAttribute("aria-label", `Endgültig löschen: ${item.content}`);
+  delBtn.textContent = "🗑";
+  delBtn.addEventListener("click", () => handleDeleteCompletedTask(item, tab));
+
+  actions.appendChild(delBtn);
+  li.append(checkBtn, main, actions);
+  return li;
+}
+
+function renderCompletedSection(tab) {
+  const completed = state.completedByTab[tab] || [];
+  el.completedList.innerHTML = "";
+  if (!isTabLinked(tab) || !completed.length) {
+    el.completedSection.hidden = true;
+    return;
+  }
+  el.completedSummary.textContent = `Erledigt (${completed.length})`;
+  for (const item of completed) {
+    el.completedList.appendChild(buildCompletedTaskCard(item, tab));
+  }
+  el.completedSection.hidden = false;
+}
+
+function renderActiveView() {
+  updateHeaderAndChrome();
+  el.taskList.innerHTML = "";
+
+  const tab = state.activeTab;
+  const showingEmpty = renderEmptyState();
+  renderQuickAddBar();
+
+  if (showingEmpty) {
+    el.completedSection.hidden = true;
+    return;
+  }
+
+  const tasks = getActiveTasks();
+  if (!tasks.length) {
+    const emptyHint = document.createElement("li");
+    emptyHint.className = "hint";
+    emptyHint.style.textAlign = "center";
+    emptyHint.style.padding = "18px 8px";
+    emptyHint.textContent =
+      tab === "shopping"
+        ? "Keine offenen Artikel auf dieser Einkaufsliste."
+        : tab === "haushalt"
+          ? "Keine offenen Haushalts-Aufgaben."
+          : "Noch keine Gerichte im Essensplan.";
+    el.taskList.appendChild(emptyHint);
+  } else {
+    for (const task of tasks) {
+      el.taskList.appendChild(buildOpenTaskCard(task, tab));
+    }
+  }
+
+  renderCompletedSection(tab);
+}
+
+function setActiveTab(tab) {
+  if (!TAB_ORDER.includes(tab)) {
+    return;
+  }
+  state.activeTab = tab;
+  writeStringStorage(STORAGE_KEYS.activeTab, tab);
+  renderActiveView();
+  if (tab === "shopping") {
+    renderSuggestions();
+  }
+}
+
+function applyPartition() {
+  const { parents, tasksByTab } = partitionTasksByParent(state.allTasks, state.listIds);
+  state.parentTasks = parents;
+  state.tasksByTab = tasksByTab;
+}
+
+function persistLocalConfig() {
+  writeStringStorage(STORAGE_KEYS.shoppingTaskId, state.listIds.shopping);
+  writeStringStorage(STORAGE_KEYS.haushaltTaskId, state.listIds.haushalt);
+  writeStringStorage(STORAGE_KEYS.essensplanTaskId, state.listIds.essensplan);
+  writeJsonStorage(STORAGE_KEYS.categoryOrder, state.categoryOrder);
+  writeJsonStorage(STORAGE_KEYS.quickAddItems, state.quickAddItems);
+  writeJsonStorage(STORAGE_KEYS.autoSort, state.autoSort);
+  writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
+}
+
+function buildSyncedConfigPayload() {
+  return sanitizeSyncedConfig(
+    {
+      v: 1,
+      updatedAt: state.configUpdatedAt,
+      lists: {
+        haushalt: state.listIds.haushalt,
+        essensplan: state.listIds.essensplan,
+      },
+      categoryOrder: state.categoryOrder,
+      favorites: state.quickAddItems,
+      autoSort: state.autoSort,
+    },
+    state.catalog
+  );
+}
+
+function shouldAdoptRemoteConfig(remoteCfg, localUpdatedAt) {
+  if (!remoteCfg || typeof remoteCfg !== "object") {
+    return false;
+  }
+  const remoteTs = Date.parse(remoteCfg.updatedAt || "");
+  const localTs = Date.parse(localUpdatedAt || "");
+  if (!localUpdatedAt) {
+    return true;
+  }
+  if (!Number.isNaN(remoteTs) && Number.isNaN(localTs)) {
+    return true;
+  }
+  if (!Number.isNaN(remoteTs) && !Number.isNaN(localTs)) {
+    return remoteTs > localTs;
+  }
+  return false;
+}
+
+function adoptRemoteConfig(rawRemote) {
+  const normalized = sanitizeSyncedConfig(rawRemote, state.catalog);
+  state.listIds.haushalt = normalized.lists.haushalt;
+  state.listIds.essensplan = normalized.lists.essensplan;
+  state.categoryOrder = normalized.categoryOrder;
+  state.quickAddItems = normalized.favorites;
+  state.autoSort = normalized.autoSort;
+  state.configUpdatedAt = normalized.updatedAt || new Date().toISOString();
+  persistLocalConfig();
+  renderSettingsToggles();
+}
+
+async function syncConfigToShoppingTask({ silent = true } = {}) {
+  if (!isConfigured() || state.isSyncingConfig) {
+    return false;
+  }
+  state.isSyncingConfig = true;
+  try {
+    const shoppingId = state.listIds.shopping;
+    const freshTask = await fetchTask(shoppingId, state.token);
+    const mergedDescription = mergeConfigIntoDescription(
+      freshTask?.description || "",
+      buildSyncedConfigPayload()
+    );
+    if (mergedDescription === (freshTask?.description || "")) {
+      return true;
+    }
+    await updateTask(shoppingId, { description: mergedDescription }, state.token);
+    if (state.parentTasks.shopping && String(state.parentTasks.shopping.id) === shoppingId) {
+      state.parentTasks.shopping = {
+        ...state.parentTasks.shopping,
+        description: mergedDescription,
+      };
+    }
+    return true;
+  } catch (error) {
+    if (!silent) {
+      showToast(`Sync-Fehler: ${error.message}`);
+    }
+    return false;
+  } finally {
+    state.isSyncingConfig = false;
+  }
+}
+
+async function refreshRecentCompleted({ silentErrors = true } = {}) {
   if (!isConfigured()) {
-    el.listTitle.textContent = "Einkaufsliste";
-    el.listSubtitle.textContent = "Nicht verbunden";
+    state.completedByTab = { shopping: [], haushalt: [], essensplan: [] };
+    return;
+  }
+  const activeParentIds = TAB_ORDER.map((role) => state.listIds[role]).filter(Boolean);
+  if (!activeParentIds.length) {
     return;
   }
   try {
-    const task = await todoistRequest(`/tasks/${encodeURIComponent(state.shoppingTaskId)}`);
-    el.listTitle.textContent = task?.content || "Einkaufsliste";
-    if (task?.due?.date) {
-      const parsed = new Date(task.due.date);
-      el.listSubtitle.textContent = Number.isNaN(parsed.getTime())
-        ? String(task.due.date)
-        : parsed.toLocaleDateString("de-DE", { weekday: "long", day: "2-digit", month: "2-digit" });
-    } else {
-      el.listSubtitle.textContent = "Todoist Einkaufsliste";
+    const grouped = await fetchRecentCompletedByParents(activeParentIds, state.token, {
+      days: 89,
+    });
+    for (const role of TAB_ORDER) {
+      const pid = state.listIds[role];
+      state.completedByTab[role] = pid
+        ? normalizeCompletedTasks(grouped.get(pid) || [], pid)
+        : [];
     }
-  } catch {
-    el.listTitle.textContent = "Einkaufsliste";
-    el.listSubtitle.textContent = "Todoist Einkaufsliste";
+    renderActiveView();
+  } catch (error) {
+    if (!silentErrors) {
+      showToast(`Erledigte konnten nicht geladen werden: ${error.message}`);
+    }
   }
 }
 
-function renderSettingsToggles() {
-  el.menuAutoSortBtn.setAttribute("aria-checked", String(state.autoSort));
-  el.menuAutoRefreshBtn.setAttribute("aria-checked", String(state.autoRefresh));
-}
-
-async function refreshTasks({ showMessage = false, silentErrors = false } = {}) {
+async function refreshAllData({
+  showMessage = false,
+  silentErrors = false,
+  includeCompleted = true,
+} = {}) {
   if (!isConfigured()) {
-    state.tasks = [];
-    renderTasks();
+    state.allTasks = [];
+    applyPartition();
+    state.completedByTab = { shopping: [], haushalt: [], essensplan: [] };
+    renderActiveView();
     return true;
   }
+
   try {
-    const allTasks = await fetchPaginated("/tasks", state.token);
-    state.tasks = allTasks
-      .filter((t) => String(t.parent_id || "") === state.shoppingTaskId)
-      .sort((a, b) => (a.order ?? a.child_order ?? 0) - (b.order ?? b.child_order ?? 0));
+    state.allTasks = await fetchAllTasks(state.token);
+    applyPartition();
+
+    const remoteConfig = parseConfigFromDescription(
+      state.parentTasks.shopping?.description || ""
+    );
+    if (remoteConfig && shouldAdoptRemoteConfig(remoteConfig, state.configUpdatedAt)) {
+      adoptRemoteConfig(remoteConfig);
+      applyPartition();
+    }
+
     state.lastSyncAt = Date.now();
-    renderTasks();
+    renderActiveView();
+
+    if (includeCompleted) {
+      // Non-blocking fetch so open tasks render immediately.
+      refreshRecentCompleted({ silentErrors: true });
+    }
+
     if (showMessage) {
-      showToast("Einkaufsliste aktualisiert.");
+      showToast("Listen aktualisiert.");
     }
     return true;
   } catch (error) {
@@ -512,53 +857,210 @@ async function refreshTasks({ showMessage = false, silentErrors = false } = {}) 
   }
 }
 
-function ensureConfigured() {
-  if (isConfigured()) {
-    return true;
+function ensureConfigured(tab = state.activeTab) {
+  if (!isConfigured()) {
+    showToast("Bitte zuerst Todoist-Token und Einkaufsliste einrichten.");
+    openConnectionDialog();
+    return false;
   }
-  showToast("Bitte zuerst Todoist-Token und Einkaufsliste einrichten.");
-  openConnectionDialog();
-  return false;
+  if (!isTabLinked(tab)) {
+    const role = LIST_ROLES[tab];
+    showToast(`Bitte zuerst eine Aufgabe für „${role.label}“ verknüpfen.`);
+    openConnectionDialog();
+    return false;
+  }
+  return true;
 }
 
-async function addTaskText(content) {
-  if (!ensureConfigured()) {
+async function handleCompleteTask(task, tab) {
+  if (!ensureConfigured(tab)) {
     return;
   }
+  const taskId = String(task.id);
+  const prevOpen = [...(state.tasksByTab[tab] || [])];
+  const prevCompleted = [...(state.completedByTab[tab] || [])];
+
+  const completedItem = {
+    id: taskId,
+    content: task.content,
+    parent_id: String(task.parent_id || state.listIds[tab]),
+    completed_at: new Date().toISOString(),
+    description: task.description || "",
+    due: task.due || null,
+    priority: task.priority,
+  };
+
+  state.tasksByTab[tab] = prevOpen.filter((t) => String(t.id) !== taskId);
+  state.completedByTab[tab] = [
+    completedItem,
+    ...prevCompleted.filter((t) => String(t.id) !== taskId),
+  ];
+  renderActiveView();
+
   try {
-    await todoistRequest("/tasks", {
-      method: "POST",
-      body: {
-        content,
-        parent_id: state.shoppingTaskId,
+    await closeTask(taskId, state.token);
+    showToast(`„${task.content}“ abgehakt.`);
+  } catch (error) {
+    state.tasksByTab[tab] = prevOpen;
+    state.completedByTab[tab] = prevCompleted;
+    renderActiveView();
+    showToast(`Fehler beim Abhaken: ${error.message}`);
+  }
+}
+
+async function handleReopenTask(item, tab) {
+  if (!ensureConfigured(tab)) {
+    return;
+  }
+  const itemId = String(item.id);
+  const prevOpen = [...(state.tasksByTab[tab] || [])];
+  const prevCompleted = [...(state.completedByTab[tab] || [])];
+
+  const reopenedTask = {
+    id: itemId,
+    content: item.content,
+    parent_id: String(item.parent_id || state.listIds[tab]),
+    description: item.description || "",
+    due: item.due || null,
+    priority: item.priority,
+  };
+
+  state.completedByTab[tab] = prevCompleted.filter((t) => String(t.id) !== itemId);
+  state.tasksByTab[tab] = [...prevOpen, reopenedTask];
+  renderActiveView();
+
+  try {
+    await reopenTask(itemId, state.token);
+    if (tab === "shopping" && state.autoSort) {
+      await sortAndSyncTasks({ tasks: state.tasksByTab.shopping, silent: true, enrichEmojis: false });
+    }
+    showToast(`„${item.content}“ wieder aktiviert.`);
+  } catch (error) {
+    state.tasksByTab[tab] = prevOpen;
+    state.completedByTab[tab] = prevCompleted;
+    renderActiveView();
+    showToast(`Fehler beim Wieder-Aktivieren: ${error.message}`);
+  }
+}
+
+async function handleDeleteCompletedTask(item, tab) {
+  if (!ensureConfigured(tab)) {
+    return;
+  }
+  const itemId = String(item.id);
+  const prevCompleted = [...(state.completedByTab[tab] || [])];
+  state.completedByTab[tab] = prevCompleted.filter((t) => String(t.id) !== itemId);
+  renderActiveView();
+
+  try {
+    await apiDeleteTask(itemId, state.token);
+    showToast(`„${item.content}“ endgültig gelöscht.`);
+  } catch (error) {
+    state.completedByTab[tab] = prevCompleted;
+    renderActiveView();
+    showToast(`Fehler beim Löschen: ${error.message}`);
+  }
+}
+
+async function addShoppingItemText(rawText, { enrich = true } = {}) {
+  if (!ensureConfigured("shopping")) {
+    return false;
+  }
+  const customEmojis = getCustomEmojis();
+  const action = planShoppingAddAction(
+    rawText,
+    state.completedByTab.shopping,
+    state.catalog,
+    customEmojis
+  );
+
+  try {
+    if (action.type === "reopen") {
+      const task = action.task;
+      await reopenTask(task.id, state.token);
+      if (action.updatedContent) {
+        await updateTask(task.id, { content: action.updatedContent }, state.token);
+      }
+      const finalContent = action.updatedContent || task.content;
+      state.completedByTab.shopping = state.completedByTab.shopping.filter(
+        (t) => String(t.id) !== String(task.id)
+      );
+      const loaded = await refreshAllData({ includeCompleted: false });
+      if (loaded && state.autoSort) {
+        await sortAndSyncTasks({
+          tasks: state.tasksByTab.shopping,
+          silent: true,
+          enrichEmojis: false,
+        });
+      }
+      showToast(`„${finalContent}“ wieder aktiviert.`);
+      return true;
+    }
+
+    await createTask(
+      {
+        content: action.content,
+        parentId: state.listIds.shopping,
         priority: 3,
       },
-    });
-    const loaded = await refreshTasks();
+      state.token
+    );
+    const loaded = await refreshAllData({ includeCompleted: false });
     if (loaded && state.autoSort) {
-      await sortAndSyncTasks({ tasks: state.tasks, silent: true, enrichEmojis: false });
+      await sortAndSyncTasks({
+        tasks: state.tasksByTab.shopping,
+        silent: true,
+        enrichEmojis: false,
+      });
     }
+    return true;
   } catch (error) {
     showToast(`Fehler beim Hinzufügen: ${error.message}`);
+    return false;
+  }
+}
+
+async function addGenericTaskText(content, tab) {
+  if (!ensureConfigured(tab)) {
+    return false;
+  }
+  try {
+    await createTask(
+      {
+        content,
+        parentId: state.listIds[tab],
+        priority: 1,
+      },
+      state.token
+    );
+    await refreshAllData({ includeCompleted: false });
+    return true;
+  } catch (error) {
+    showToast(`Fehler beim Hinzufügen: ${error.message}`);
+    return false;
   }
 }
 
 async function addQuickItem(fav) {
-  if (!ensureConfigured()) {
+  if (!ensureConfigured("shopping")) {
     return;
   }
-  const existingSet = new Set(state.tasks.map((t) => normalizeItemName(t.content)));
+  const existingSet = new Set(
+    (state.tasksByTab.shopping || []).map((t) => normalizeItemName(t.content))
+  );
   if (existingSet.has(normalizeItemName(fav.name))) {
     showToast(`${fav.name} steht schon auf der Liste.`);
     return;
   }
   const text = formatItemForList(fav, state.catalog, getCustomEmojis());
-  await addTaskText(text);
-  showToast(`${text} hinzugefügt.`);
+  const ok = await addShoppingItemText(text, { enrich: false });
+  if (ok) {
+    showToast(`${text} hinzugefügt.`);
+  }
 }
 
 async function incrementTaskQuantity(task) {
-  if (!ensureConfigured()) {
+  if (!ensureConfigured("shopping")) {
     return;
   }
   const updatedContent = incrementItemQuantity(task.content);
@@ -566,22 +1068,23 @@ async function incrementTaskQuantity(task) {
     return;
   }
   try {
-    await todoistRequest(`/tasks/${encodeURIComponent(task.id)}`, {
-      method: "POST",
-      body: { content: updatedContent },
-    });
+    await updateTask(task.id, { content: updatedContent }, state.token);
     task.content = updatedContent;
-    renderTasks();
+    renderActiveView();
   } catch (error) {
     showToast(`Fehler beim Erhöhen der Menge: ${error.message}`);
   }
 }
 
-function openEditTaskDialog(task) {
-  if (!ensureConfigured()) {
+function openEditTaskDialog(task, tab) {
+  if (!ensureConfigured(tab)) {
     return;
   }
   state.editingTask = task;
+  state.editingTaskRole = tab;
+  el.editTaskDialogTitle.textContent =
+    tab === "shopping" ? "Artikel bearbeiten" : "Aufgabe bearbeiten";
+  el.editTaskLabel.textContent = tab === "shopping" ? "Artikel" : "Titel";
   el.editTaskInput.value = task.content;
   el.editTaskError.hidden = true;
   el.editTaskError.textContent = "";
@@ -593,12 +1096,13 @@ function openEditTaskDialog(task) {
 async function saveEditedTask(event) {
   event.preventDefault();
   const task = state.editingTask;
-  if (!task || !ensureConfigured()) {
+  const tab = state.editingTaskRole;
+  if (!task || !ensureConfigured(tab)) {
     return;
   }
   const newContent = el.editTaskInput.value.trim();
   if (!newContent) {
-    el.editTaskError.textContent = "Bitte einen Artikelnamen eingeben.";
+    el.editTaskError.textContent = "Bitte einen Namen eingeben.";
     el.editTaskError.hidden = false;
     el.editTaskInput.focus();
     return;
@@ -609,18 +1113,19 @@ async function saveEditedTask(event) {
   }
   el.saveEditTaskBtn.disabled = true;
   try {
-    await todoistRequest(`/tasks/${encodeURIComponent(task.id)}`, {
-      method: "POST",
-      body: { content: newContent },
-    });
+    await updateTask(task.id, { content: newContent }, state.token);
     task.content = newContent;
     el.editTaskDialog.close();
-    if (state.autoSort) {
-      await sortAndSyncTasks({ tasks: state.tasks, silent: true, enrichEmojis: false });
+    if (tab === "shopping" && state.autoSort) {
+      await sortAndSyncTasks({
+        tasks: state.tasksByTab.shopping,
+        silent: true,
+        enrichEmojis: false,
+      });
     } else {
-      renderTasks();
+      renderActiveView();
     }
-    showToast("Artikel aktualisiert.");
+    showToast(tab === "shopping" ? "Artikel aktualisiert." : "Aufgabe aktualisiert.");
   } catch (error) {
     showToast(`Fehler beim Umbenennen: ${error.message}`);
   } finally {
@@ -628,16 +1133,18 @@ async function saveEditedTask(event) {
   }
 }
 
-async function deleteTask(task) {
-  if (!ensureConfigured()) {
+async function handleDeleteTask(task, tab) {
+  if (!ensureConfigured(tab)) {
     return;
   }
   try {
-    await todoistRequest(`/tasks/${encodeURIComponent(task.id)}`, {
-      method: "DELETE",
-    });
-    state.tasks = state.tasks.filter((t) => String(t.id) !== String(task.id));
-    renderTasks();
+    await apiDeleteTask(task.id, state.token);
+    const id = String(task.id);
+    state.allTasks = state.allTasks.filter((t) => String(t.id) !== id);
+    state.tasksByTab[tab] = (state.tasksByTab[tab] || []).filter(
+      (t) => String(t.id) !== id
+    );
+    renderActiveView();
   } catch (error) {
     showToast(`Fehler beim Löschen: ${error.message}`);
   }
@@ -646,12 +1153,12 @@ async function deleteTask(task) {
 async function sortAndSyncTasks({ tasks = null, silent = false, enrichEmojis = true } = {}) {
   try {
     if (tasks === null) {
-      const loaded = await refreshTasks({ silentErrors: silent });
+      const loaded = await refreshAllData({ silentErrors: silent, includeCompleted: false });
       if (!loaded) {
         return;
       }
     }
-    const sourceTasks = tasks !== null ? tasks : state.tasks;
+    const sourceTasks = tasks !== null ? tasks : state.tasksByTab.shopping;
     if (!sourceTasks.length) {
       if (!silent) {
         showToast("Keine Artikel zum Sortieren vorhanden.");
@@ -690,13 +1197,13 @@ async function sortAndSyncTasks({ tasks = null, silent = false, enrichEmojis = t
       },
     });
 
-    await syncCommands(commands);
+    await syncCommands(commands, state.token);
 
-    state.tasks = ordered.map((task) => ({
+    state.tasksByTab.shopping = ordered.map((task) => ({
       ...task,
       content: contentUpdates.get(String(task.id)) || task.content,
     }));
-    renderTasks();
+    renderActiveView();
 
     if (!silent) {
       const msg = contentUpdates.size
@@ -706,12 +1213,12 @@ async function sortAndSyncTasks({ tasks = null, silent = false, enrichEmojis = t
     }
   } catch (error) {
     showToast(`Fehler beim Sortieren: ${error.message}`);
-    renderTasks();
+    renderActiveView();
   }
 }
 
 async function sortItems() {
-  if (!ensureConfigured()) {
+  if (!ensureConfigured("shopping")) {
     return;
   }
   closeSettingsMenu();
@@ -722,7 +1229,7 @@ async function handleFocusRefresh() {
   const shouldRefresh = shouldTriggerAutoRefresh({
     enabled: state.autoRefresh,
     configured: isConfigured(),
-    busy: state.isDeletingCompleted || state.isAutoRefreshing,
+    busy: state.isDeletingCompleted || state.isAutoRefreshing || state.isSyncingConfig,
     dialogOpen: Boolean(document.querySelector("dialog[open]")),
     nowMs: Date.now(),
     lastSyncMs: state.lastSyncAt,
@@ -732,10 +1239,7 @@ async function handleFocusRefresh() {
   }
   state.isAutoRefreshing = true;
   try {
-    await Promise.all([
-      loadShoppingTaskMeta(),
-      refreshTasks({ silentErrors: true }),
-    ]);
+    await refreshAllData({ silentErrors: true, includeCompleted: true });
   } finally {
     state.isAutoRefreshing = false;
   }
@@ -746,19 +1250,117 @@ function setConnectionStatus(text, tone = "") {
   el.connectionStatus.className = `status-line${tone ? ` ${tone}` : ""}`;
 }
 
-function renderCandidates() {
-  const filtered = filterCandidates(state.candidates, el.candidateFilterInput.value);
+function findCandidateById(taskId) {
+  const id = String(taskId || "").trim();
+  if (!id) {
+    return null;
+  }
+  return state.candidates.find((c) => c.taskId === id) || null;
+}
+
+function getPreferredProjectId() {
+  const shoppingCand = findCandidateById(state.draftListIds.shopping);
+  if (shoppingCand?.projectId) {
+    return shoppingCand.projectId;
+  }
+  const shoppingParent = state.parentTasks.shopping;
+  if (shoppingParent?.project_id) {
+    return String(shoppingParent.project_id);
+  }
+  const inbox = state.projects.find((p) => p.is_inbox_project);
+  if (inbox?.id) {
+    return String(inbox.id);
+  }
+  return state.projects[0]?.id ? String(state.projects[0].id) : "";
+}
+
+function syncAdvancedIdInputs() {
+  el.taskIdInput.value = state.draftListIds.shopping;
+  el.haushaltTaskIdInput.value = state.draftListIds.haushalt;
+  el.essensplanTaskIdInput.value = state.draftListIds.essensplan;
+}
+
+function handleShoppingCandidateSelected(candidate) {
+  if (!candidate) {
+    return;
+  }
+  const parsed = parseConfigFromDescription(candidate.description || "");
+  if (parsed) {
+    const normalized = sanitizeSyncedConfig(parsed, state.catalog);
+    state.pendingRemoteConfig = normalized;
+    if (normalized.lists.haushalt) {
+      state.draftListIds.haushalt = normalized.lists.haushalt;
+    }
+    if (normalized.lists.essensplan) {
+      state.draftListIds.essensplan = normalized.lists.essensplan;
+    }
+    setConnectionStatus(
+      `Konfiguration aus „${candidate.content}“ erkannt (Listen, Favoriten & Kategorien werden beim Speichern übernommen).`,
+      "is-success"
+    );
+    return;
+  }
+
+  state.pendingRemoteConfig = null;
+  const preferredProj = candidate.projectId || "";
+  const usedIds = [candidate.taskId];
+  const autoNotes = [];
+
+  for (const role of ["haushalt", "essensplan"]) {
+    if (!state.draftListIds[role]) {
+      const match = findBestCandidateForRole(
+        state.candidates,
+        role,
+        usedIds,
+        preferredProj
+      );
+      if (match) {
+        state.draftListIds[role] = match.taskId;
+        usedIds.push(match.taskId);
+        autoNotes.push(`${LIST_ROLES[role].label}: ${match.content}`);
+      }
+    } else {
+      usedIds.push(state.draftListIds[role]);
+    }
+  }
+
+  if (autoNotes.length) {
+    setConnectionStatus(
+      `Ausgewählt: ${candidate.content} (Vorschläge übernommen: ${autoNotes.join(" · ")})`,
+      "is-success"
+    );
+  } else {
+    setConnectionStatus(`Ausgewählt: ${candidate.content}`, "is-success");
+  }
+}
+
+function renderPickerPanel() {
+  if (!state.pickerRole) {
+    el.pickerPanel.hidden = true;
+    return;
+  }
+  const roleDef = LIST_ROLES[state.pickerRole];
+  el.pickerTitle.textContent = `${roleDef.icon} ${roleDef.label} auswählen`;
+  el.pickerPanel.hidden = false;
+
+  const preferredProj = state.pickerRole === "shopping" ? "" : getPreferredProjectId();
+  const sorted = sortCandidatesForRole(state.candidates, state.pickerRole, preferredProj);
+  const filtered = filterCandidates(sorted, el.candidateFilterInput.value);
+  const selectedId = state.draftListIds[state.pickerRole] || "";
+
   el.candidatesList.innerHTML = "";
   if (!filtered.length) {
     const empty = document.createElement("p");
     empty.className = "hint";
-    empty.textContent = "Keine passenden Aufgaben gefunden.";
+    empty.textContent = state.candidates.length
+      ? "Keine passenden Aufgaben gefunden."
+      : "Bitte zuerst oben auf „Aufgaben & Projekte laden“ klicken.";
     el.candidatesList.appendChild(empty);
     return;
   }
 
   for (const candidate of filtered) {
-    const isSelected = candidate.taskId === state.selectedCandidateId;
+    const isSelected = candidate.taskId === selectedId;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "candidate-btn";
@@ -785,27 +1387,266 @@ function renderCandidates() {
     }
 
     btn.addEventListener("click", () => {
-      state.selectedCandidateId = candidate.taskId;
-      el.taskIdInput.value = candidate.taskId;
-      setConnectionStatus(`Ausgewählt: ${candidate.content}`, "is-success");
-      renderCandidates();
+      const activeRole = state.pickerRole;
+      state.draftListIds[activeRole] = candidate.taskId;
+      if (activeRole === "shopping") {
+        handleShoppingCandidateSelected(candidate);
+      } else {
+        setConnectionStatus(
+          `${LIST_ROLES[activeRole].label}: „${candidate.content}“ ausgewählt.`,
+          "is-success"
+        );
+      }
+      state.pickerRole = null;
+      syncAdvancedIdInputs();
+      renderListSlots();
+      renderPickerPanel();
     });
     el.candidatesList.appendChild(btn);
+  }
+}
+
+async function createParentTaskForRole(role, nameInput, projectSelect, submitBtn) {
+  const token = el.tokenInput.value.trim();
+  if (!token) {
+    setConnectionStatus("Bitte zuerst einen Todoist API-Token eingeben.", "is-error");
+    return;
+  }
+  const content = nameInput.value.trim();
+  if (!content) {
+    setConnectionStatus("Bitte einen Aufgabennamen eingeben.", "is-error");
+    nameInput.focus();
+    return;
+  }
+  const projectId = projectSelect.value || "";
+  const roleDef = LIST_ROLES[role];
+
+  submitBtn.disabled = true;
+  setConnectionStatus(`Lege „${content}“ in Todoist an...`);
+  try {
+    const created = await createTask(
+      {
+        content,
+        projectId: projectId || undefined,
+        description: roleDef.defaultDescription || undefined,
+      },
+      token
+    );
+    const createdId = String(created.id);
+    const createdProjId = String(created.project_id || projectId || "");
+    const projObj = state.projects.find((p) => String(p.id) === createdProjId);
+    const candidate = {
+      taskId: createdId,
+      content: String(created.content || content),
+      projectId: createdProjId,
+      projectName: projObj ? String(projObj.name || "") : "",
+      subtaskCount: 0,
+      description: String(created.description || roleDef.defaultDescription || ""),
+    };
+    state.candidates.push(candidate);
+    state.draftListIds[role] = createdId;
+    if (role === "shopping") {
+      state.pendingRemoteConfig = null;
+    }
+    state.createFormRole = null;
+    syncAdvancedIdInputs();
+    renderListSlots();
+    setConnectionStatus(
+      `Neue Aufgabe „${candidate.content}“ in Todoist angelegt und verknüpft.`,
+      "is-success"
+    );
+  } catch (error) {
+    setConnectionStatus(`Fehler beim Anlegen: ${error.message}`, "is-error");
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+function renderListSlots() {
+  el.listSlotsContainer.innerHTML = "";
+  const hasLoaded = state.candidates.length > 0 || state.projects.length > 0;
+
+  for (const role of TAB_ORDER) {
+    const roleDef = LIST_ROLES[role];
+    const selectedId = state.draftListIds[role] || "";
+    const candidate = findCandidateById(selectedId);
+    const cachedParent =
+      state.parentTasks[role] && String(state.parentTasks[role].id) === selectedId
+        ? state.parentTasks[role]
+        : null;
+
+    const card = document.createElement("div");
+    card.className = `slot-card${selectedId ? " is-linked" : ""}`;
+
+    const header = document.createElement("div");
+    header.className = "slot-header";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "slot-title-wrap";
+
+    const title = document.createElement("div");
+    title.className = "slot-title";
+    title.textContent = `${roleDef.icon} ${roleDef.label}`;
+
+    const meta = document.createElement("div");
+    meta.className = "slot-meta";
+    meta.textContent = roleDef.required
+      ? "Pflicht · speichert Sync-Config"
+      : "Optional";
+
+    titleWrap.append(title, meta);
+    header.appendChild(titleWrap);
+
+    const selected = document.createElement("div");
+    selected.className = `slot-selected${selectedId ? "" : " is-empty"}`;
+    if (candidate) {
+      selected.textContent = candidate.projectName
+        ? `${candidate.content} (${candidate.projectName})`
+        : candidate.content;
+    } else if (cachedParent?.content) {
+      selected.textContent = cachedParent.content;
+    } else if (selectedId) {
+      selected.textContent = `Verknüpfte ID: ${selectedId}`;
+    } else {
+      selected.textContent = "Nicht verknüpft";
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "slot-actions";
+
+    const pickBtn = document.createElement("button");
+    pickBtn.type = "button";
+    pickBtn.className = "btn btn-sm";
+    pickBtn.textContent = selectedId ? "Ändern" : "Auswählen";
+    pickBtn.disabled = !hasLoaded;
+    pickBtn.addEventListener("click", () => {
+      state.createFormRole = null;
+      state.pickerRole = role;
+      el.candidateFilterInput.value = "";
+      renderListSlots();
+      renderPickerPanel();
+      el.candidateFilterInput.focus();
+    });
+    actions.appendChild(pickBtn);
+
+    const createBtn = document.createElement("button");
+    createBtn.type = "button";
+    createBtn.className = "btn btn-sm";
+    createBtn.textContent = "+ Neu anlegen";
+    createBtn.addEventListener("click", () => {
+      if (!el.tokenInput.value.trim()) {
+        setConnectionStatus("Bitte zuerst einen Todoist API-Token eingeben.", "is-error");
+        return;
+      }
+      state.pickerRole = null;
+      state.createFormRole = state.createFormRole === role ? null : role;
+      renderPickerPanel();
+      renderListSlots();
+    });
+    actions.appendChild(createBtn);
+
+    if (!roleDef.required && selectedId) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "btn btn-sm";
+      clearBtn.textContent = "Trennen";
+      clearBtn.addEventListener("click", () => {
+        state.draftListIds[role] = "";
+        if (state.pickerRole === role) {
+          state.pickerRole = null;
+          renderPickerPanel();
+        }
+        syncAdvancedIdInputs();
+        renderListSlots();
+      });
+      actions.appendChild(clearBtn);
+    }
+
+    card.append(header, selected, actions);
+
+    if (state.createFormRole === role) {
+      const form = document.createElement("div");
+      form.className = "slot-create-form";
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "input";
+      nameInput.value = roleDef.defaultTitle;
+      nameInput.placeholder = "Name der Todoist-Aufgabe";
+      nameInput.setAttribute("aria-label", `Name für ${roleDef.label}`);
+
+      const projectSelect = document.createElement("select");
+      projectSelect.className = "input";
+      projectSelect.setAttribute("aria-label", `Projekt für ${roleDef.label}`);
+      const preferredProj = getPreferredProjectId();
+
+      if (state.projects.length) {
+        for (const project of state.projects) {
+          const opt = document.createElement("option");
+          opt.value = String(project.id);
+          opt.textContent = project.is_inbox_project
+            ? `${project.name} (Eingang)`
+            : String(project.name || project.id);
+          if (String(project.id) === preferredProj) {
+            opt.selected = true;
+          }
+          projectSelect.appendChild(opt);
+        }
+      } else {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "Standard (Eingang)";
+        projectSelect.appendChild(opt);
+      }
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "field-row";
+
+      const submitBtn = document.createElement("button");
+      submitBtn.type = "button";
+      submitBtn.className = "btn btn-primary btn-sm";
+      submitBtn.textContent = "In Todoist anlegen";
+      submitBtn.addEventListener("click", () =>
+        createParentTaskForRole(role, nameInput, projectSelect, submitBtn)
+      );
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-sm";
+      cancelBtn.textContent = "Abbrechen";
+      cancelBtn.addEventListener("click", () => {
+        state.createFormRole = null;
+        renderListSlots();
+      });
+
+      btnRow.append(submitBtn, cancelBtn);
+      form.append(nameInput, projectSelect, btnRow);
+      card.appendChild(form);
+    }
+
+    el.listSlotsContainer.appendChild(card);
   }
 }
 
 function openConnectionDialog() {
   el.tokenInput.value = state.token;
   el.tokenInput.type = "password";
-  el.taskIdInput.value = state.shoppingTaskId;
-  state.selectedCandidateId = state.shoppingTaskId;
-  el.candidateFilterInput.value = "";
-  el.candidateFilterInput.hidden = state.candidates.length === 0;
-  el.candidatesList.hidden = state.candidates.length === 0;
-  setConnectionStatus("Gib deinen API-Token ein und lade deine Aufgaben.");
-  if (state.candidates.length) {
-    renderCandidates();
-  }
+  state.draftListIds = {
+    shopping: state.listIds.shopping,
+    haushalt: state.listIds.haushalt,
+    essensplan: state.listIds.essensplan,
+  };
+  state.pendingRemoteConfig = null;
+  state.pickerRole = null;
+  state.createFormRole = null;
+  syncAdvancedIdInputs();
+  renderListSlots();
+  renderPickerPanel();
+  setConnectionStatus(
+    state.candidates.length
+      ? `${state.candidates.length} Aufgaben geladen. Weise deine Listen zu:`
+      : "Gib deinen Token ein und lade deine Aufgaben & Projekte."
+  );
   openDialog(el.connectionDialog);
 }
 
@@ -817,13 +1658,14 @@ async function loadShoppingCandidates() {
   }
 
   el.loadCandidatesBtn.disabled = true;
-  setConnectionStatus("Lade Todoist-Aufgaben...");
+  setConnectionStatus("Lade Todoist-Aufgaben & Projekte...");
   try {
     const [tasks, projects] = await Promise.all([
-      fetchPaginated("/tasks", token),
-      fetchPaginated("/projects", token).catch(() => []),
+      fetchAllTasks(token),
+      fetchProjects(token).catch(() => []),
     ]);
 
+    state.projects = projects;
     const projectNames = new Map(
       projects.map((p) => [String(p.id), String(p.name || "")])
     );
@@ -837,34 +1679,49 @@ async function loadShoppingCandidates() {
 
     const topLevel = tasks.filter((t) => !t.parent_id);
     const source = topLevel.length ? topLevel : tasks;
-    state.candidates = sortShoppingListCandidates(
+    state.candidates = sortCandidatesForRole(
       source.map((task) => {
         const taskId = String(task.id);
+        const projectId = String(task.project_id || "");
         return {
           taskId,
           content: String(task.content || ""),
-          projectName: projectNames.get(String(task.project_id || "")) || "",
+          projectId,
+          projectName: projectNames.get(projectId) || "",
           subtaskCount: subtaskCounts.get(taskId) || 0,
+          description: String(task.description || ""),
         };
-      })
+      }),
+      "shopping"
     );
 
-    if (state.candidates.length) {
-      el.candidateFilterInput.hidden = false;
-      el.candidatesList.hidden = false;
-      renderCandidates();
+    if (!state.draftListIds.shopping) {
+      const shopMatch = findBestCandidateForRole(state.candidates, "shopping");
+      if (shopMatch) {
+        state.draftListIds.shopping = shopMatch.taskId;
+        handleShoppingCandidateSelected(shopMatch);
+      }
+    } else {
+      const existingShop = findCandidateById(state.draftListIds.shopping);
+      if (existingShop) {
+        handleShoppingCandidateSelected(existingShop);
+      }
+    }
+
+    syncAdvancedIdInputs();
+    renderListSlots();
+    if (!state.candidates.length) {
       setConnectionStatus(
-        `${state.candidates.length} Aufgaben geladen. Wähle deine Einkaufsliste:`,
+        "Keine offenen Aufgaben gefunden. Du kannst sie unten direkt neu anlegen.",
+        ""
+      );
+    } else if (!el.connectionStatus.classList.contains("is-success")) {
+      setConnectionStatus(
+        `${state.candidates.length} Aufgaben & ${state.projects.length} Projekte geladen.`,
         "is-success"
       );
-    } else {
-      el.candidateFilterInput.hidden = true;
-      el.candidatesList.hidden = true;
-      setConnectionStatus("Keine offenen Aufgaben in Todoist gefunden.", "is-error");
     }
   } catch (error) {
-    el.candidateFilterInput.hidden = true;
-    el.candidatesList.hidden = true;
     setConnectionStatus(`Fehler beim Laden: ${error.message}`, "is-error");
   } finally {
     el.loadCandidatesBtn.disabled = false;
@@ -873,27 +1730,57 @@ async function loadShoppingCandidates() {
 
 async function saveConnection() {
   const token = el.tokenInput.value.trim();
-  const taskId = el.taskIdInput.value.trim();
+  const shoppingId = el.taskIdInput.value.trim();
+  const haushaltId = el.haushaltTaskIdInput.value.trim();
+  const essensplanId = el.essensplanTaskIdInput.value.trim();
+
   if (!token) {
     setConnectionStatus("Bitte einen gültigen API-Token eingeben.", "is-error");
     return;
   }
-  if (!taskId) {
+  if (!shoppingId) {
     setConnectionStatus(
-      "Bitte eine Einkaufslisten-Aufgabe auswählen oder eine Aufgaben-ID eingeben.",
+      "Bitte eine Aufgabe für „Einkaufen“ auswählen oder anlegen.",
       "is-error"
     );
     return;
   }
 
   state.token = token;
-  state.shoppingTaskId = taskId;
   writeStringStorage(STORAGE_KEYS.token, token);
-  writeStringStorage(STORAGE_KEYS.taskId, taskId);
+
+  state.listIds = {
+    shopping: shoppingId,
+    haushalt: haushaltId,
+    essensplan: essensplanId,
+  };
+
+  let shouldPushConfig = true;
+  if (state.pendingRemoteConfig) {
+    const remoteMatchesSelection =
+      haushaltId === state.pendingRemoteConfig.lists.haushalt &&
+      essensplanId === state.pendingRemoteConfig.lists.essensplan;
+    adoptRemoteConfig({
+      ...state.pendingRemoteConfig,
+      lists: { haushalt: haushaltId, essensplan: essensplanId },
+      updatedAt: remoteMatchesSelection
+        ? state.pendingRemoteConfig.updatedAt
+        : new Date().toISOString(),
+    });
+    shouldPushConfig = !remoteMatchesSelection;
+    state.pendingRemoteConfig = null;
+  } else {
+    state.configUpdatedAt = new Date().toISOString();
+    persistLocalConfig();
+  }
 
   el.connectionDialog.close();
-  await Promise.all([loadShoppingTaskMeta(), refreshTasks()]);
-  showToast("Todoist-Verbindung gespeichert.");
+  await refreshAllData({ includeCompleted: true });
+
+  if (shouldPushConfig) {
+    await syncConfigToShoppingTask({ silent: true });
+  }
+  showToast("Todoist-Verbindung & Listen gespeichert.");
 }
 
 function resetFavoriteForm() {
@@ -1076,68 +1963,22 @@ function openCategoriesDialog() {
   openDialog(el.categoriesDialog);
 }
 
-async function getCompletedSubtaskIds(parentTaskId) {
-  const parentData = await todoistRequest(`/tasks/${encodeURIComponent(parentTaskId)}`);
-  const parentTs = parentData?.added_at || parentData?.created_at;
-  const now = new Date();
-  const startLimit = parentTs
-    ? new Date(new Date(parentTs).getTime() - 24 * 60 * 60 * 1000)
-    : new Date(now.getTime() - 5 * 365 * 24 * 60 * 60 * 1000);
-
-  let until = new Date(now.getTime() + 5 * 60 * 1000);
-  const seen = new Set();
-  const ids = [];
-
-  while (until > startLimit) {
-    const since = new Date(
-      Math.max(startLimit.getTime(), until.getTime() - MAX_WINDOW_DAYS * 24 * 60 * 60 * 1000)
-    );
-    let cursor = null;
-    while (true) {
-      const data = await todoistRequest(TODOIST_COMPLETED_URL, {
-        params: {
-          since: since.toISOString().replace(/\.\d{3}Z$/, "Z"),
-          until: until.toISOString().replace(/\.\d{3}Z$/, "Z"),
-          limit: 200,
-          cursor,
-        },
-      });
-      for (const item of data?.items || []) {
-        const itemId = item?.id ? String(item.id) : "";
-        if (
-          itemId &&
-          String(item.parent_id || "") === String(parentTaskId) &&
-          itemId !== String(parentTaskId) &&
-          item.completed_at &&
-          !seen.has(itemId)
-        ) {
-          seen.add(itemId);
-          ids.push(itemId);
-        }
-      }
-      cursor = data?.next_cursor || null;
-      if (!cursor) {
-        break;
-      }
-    }
-    until = since;
-  }
-  return ids;
-}
-
 function openCleanupDialog() {
-  if (!ensureConfigured() || state.isDeletingCompleted) {
+  const tab = state.activeTab;
+  if (!ensureConfigured(tab) || state.isDeletingCompleted) {
     return;
   }
-  el.cleanupMessage.textContent =
-    "Alle abgeschlossenen Unteraufgaben deiner Einkaufsliste werden unwiderruflich aus Todoist gelöscht.";
+  const roleLabel = LIST_ROLES[tab]?.label || "Liste";
+  el.cleanupMessage.textContent = `Alle abgeschlossenen Unteraufgaben deiner Liste „${roleLabel}“ werden unwiderruflich aus Todoist gelöscht.`;
   el.cleanupConfirmBtn.disabled = false;
   el.cleanupCancelBtn.disabled = false;
   openDialog(el.cleanupDialog);
 }
 
 async function runDeleteCompleted() {
-  if (state.isDeletingCompleted) {
+  const tab = state.activeTab;
+  const parentId = getActiveListId();
+  if (state.isDeletingCompleted || !parentId) {
     return;
   }
   state.isDeletingCompleted = true;
@@ -1146,7 +1987,7 @@ async function runDeleteCompleted() {
   el.cleanupMessage.textContent = "Suche erledigte Aufgaben...";
 
   try {
-    const ids = await getCompletedSubtaskIds(state.shoppingTaskId);
+    const ids = await fetchAllCompletedSubtaskIds(parentId, state.token);
     if (!ids.length) {
       el.cleanupDialog.close();
       showToast("Keine erledigten Aufgaben vorhanden.");
@@ -1159,10 +2000,15 @@ async function runDeleteCompleted() {
       uuid: randomUuid(),
       args: { id },
     }));
-    await syncCommands(commands);
+    await syncCommands(commands, state.token);
+
+    const deletedSet = new Set(ids.map(String));
+    state.completedByTab[tab] = (state.completedByTab[tab] || []).filter(
+      (item) => !deletedSet.has(String(item.id))
+    );
 
     el.cleanupDialog.close();
-    await refreshTasks();
+    renderActiveView();
     showToast(
       ids.length === 1
         ? "1 erledigte Aufgabe endgültig gelöscht."
@@ -1179,11 +2025,15 @@ async function runDeleteCompleted() {
 }
 
 function wireEvents() {
+  for (const btn of el.tabButtons) {
+    btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+  }
+
   el.refreshBtn.addEventListener("click", async () => {
-    if (!ensureConfigured()) {
+    if (!ensureConfigured("shopping")) {
       return;
     }
-    await Promise.all([loadShoppingTaskMeta(), refreshTasks({ showMessage: true })]);
+    await refreshAllData({ showMessage: true, includeCompleted: true });
   });
 
   el.sortBtn.addEventListener("click", sortItems);
@@ -1211,13 +2061,14 @@ function wireEvents() {
   el.menuFavoritesBtn.addEventListener("click", openFavoritesDialog);
   el.menuCategoriesBtn.addEventListener("click", openCategoriesDialog);
   el.menuCleanupBtn.addEventListener("click", openCleanupDialog);
-  el.menuAutoSortBtn.addEventListener("click", () => {
+  el.menuAutoSortBtn.addEventListener("click", async () => {
     state.autoSort = !state.autoSort;
+    state.configUpdatedAt = new Date().toISOString();
     writeJsonStorage(STORAGE_KEYS.autoSort, state.autoSort);
+    writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
     renderSettingsToggles();
-    showToast(
-      `Automatisch sortieren ${state.autoSort ? "aktiviert" : "deaktiviert"}.`
-    );
+    showToast(`Automatisch sortieren ${state.autoSort ? "aktiviert" : "deaktiviert"}.`);
+    await syncConfigToShoppingTask({ silent: true });
   });
   el.menuAutoRefreshBtn.addEventListener("click", () => {
     state.autoRefresh = !state.autoRefresh;
@@ -1243,13 +2094,20 @@ function wireEvents() {
       el.taskInput.focus();
       return;
     }
-    if (!ensureConfigured()) {
+    const tab = state.activeTab;
+    if (!ensureConfigured(tab)) {
       return;
     }
-    const enriched = addProductEmoji(raw, state.catalog, getCustomEmojis());
-    await addTaskText(enriched);
-    el.taskInput.value = "";
-    renderSuggestions();
+    let ok = false;
+    if (tab === "shopping") {
+      ok = await addShoppingItemText(raw, { enrich: true });
+    } else {
+      ok = await addGenericTaskText(raw, tab);
+    }
+    if (ok) {
+      el.taskInput.value = "";
+      renderSuggestions();
+    }
     el.taskInput.focus();
   });
 
@@ -1259,13 +2117,25 @@ function wireEvents() {
     el.tokenInput.type = el.tokenInput.type === "password" ? "text" : "password";
   });
   el.loadCandidatesBtn.addEventListener("click", loadShoppingCandidates);
-  el.candidateFilterInput.addEventListener("input", renderCandidates);
-  el.taskIdInput.addEventListener("input", () => {
-    state.selectedCandidateId = el.taskIdInput.value.trim();
-    if (state.candidates.length) {
-      renderCandidates();
-    }
+  el.pickerCloseBtn.addEventListener("click", () => {
+    state.pickerRole = null;
+    renderPickerPanel();
   });
+  el.candidateFilterInput.addEventListener("input", renderPickerPanel);
+
+  el.taskIdInput.addEventListener("input", () => {
+    state.draftListIds.shopping = el.taskIdInput.value.trim();
+    renderListSlots();
+  });
+  el.haushaltTaskIdInput.addEventListener("input", () => {
+    state.draftListIds.haushalt = el.haushaltTaskIdInput.value.trim();
+    renderListSlots();
+  });
+  el.essensplanTaskIdInput.addEventListener("input", () => {
+    state.draftListIds.essensplan = el.essensplanTaskIdInput.value.trim();
+    renderListSlots();
+  });
+
   el.saveConnectionBtn.addEventListener("click", saveConnection);
 
   el.favSubmitBtn.addEventListener("click", submitFavoriteForm);
@@ -1277,23 +2147,29 @@ function wireEvents() {
     resetFavoriteForm();
     renderFavoritesManageList();
   });
-  el.saveFavoritesBtn.addEventListener("click", () => {
+  el.saveFavoritesBtn.addEventListener("click", async () => {
     state.quickAddItems = state.workingFavorites.map((i) => ({ ...i }));
+    state.configUpdatedAt = new Date().toISOString();
     writeJsonStorage(STORAGE_KEYS.quickAddItems, state.quickAddItems);
+    writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
     renderQuickAddBar();
     el.favoritesDialog.close();
     showToast("Favoriten gespeichert.");
+    await syncConfigToShoppingTask({ silent: true });
   });
 
   el.resetCategoriesBtn.addEventListener("click", () => {
     state.workingCategories = [...state.catalog.default_category_order];
     renderCategoriesManageList();
   });
-  el.saveCategoriesBtn.addEventListener("click", () => {
+  el.saveCategoriesBtn.addEventListener("click", async () => {
     state.categoryOrder = normalizeCategoryOrder(state.workingCategories, state.catalog);
+    state.configUpdatedAt = new Date().toISOString();
     writeJsonStorage(STORAGE_KEYS.categoryOrder, state.categoryOrder);
+    writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
     el.categoriesDialog.close();
     showToast("Kategorien-Reihenfolge gespeichert.");
+    await syncConfigToShoppingTask({ silent: true });
   });
 
   el.cleanupConfirmBtn.addEventListener("click", runDeleteCompleted);
@@ -1330,7 +2206,13 @@ async function init() {
   }
 
   state.token = readStringStorage(STORAGE_KEYS.token);
-  state.shoppingTaskId = readStringStorage(STORAGE_KEYS.taskId);
+  state.listIds = {
+    shopping: readStringStorage(STORAGE_KEYS.shoppingTaskId),
+    haushalt: readStringStorage(STORAGE_KEYS.haushaltTaskId),
+    essensplan: readStringStorage(STORAGE_KEYS.essensplanTaskId),
+  };
+  const savedTab = readStringStorage(STORAGE_KEYS.activeTab);
+  state.activeTab = TAB_ORDER.includes(savedTab) ? savedTab : "shopping";
   state.categoryOrder = normalizeCategoryOrder(
     readJsonStorage(STORAGE_KEYS.categoryOrder),
     state.catalog
@@ -1341,13 +2223,13 @@ async function init() {
   );
   state.autoSort = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoSort), false);
   state.autoRefresh = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoRefresh), false);
+  state.configUpdatedAt = readStringStorage(STORAGE_KEYS.configUpdatedAt);
   renderSettingsToggles();
 
-  renderTasks();
-  await loadShoppingTaskMeta();
+  renderActiveView();
 
   if (isConfigured()) {
-    await refreshTasks();
+    await refreshAllData({ includeCompleted: true });
   } else {
     openConnectionDialog();
   }

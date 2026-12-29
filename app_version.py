@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 import tomllib
 
-DEFAULT_APP_VERSION = "1.0.4"
-DEFAULT_BUILD_NUMBER = 6
+DEFAULT_APP_VERSION = "1.1.0"
+DEFAULT_BUILD_NUMBER = 7
 GITHUB_REPO_URL = "https://github.com/Toru8u/AntigravityEinkaufsliste"
 
 

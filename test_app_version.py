@@ -15,9 +15,9 @@ from app_version import (
 class AppVersionTests(unittest.TestCase):
     def test_loads_version_and_build_number_from_pyproject(self):
         version, build_number = load_version_info()
-        self.assertEqual(version, "1.0.4")
-        self.assertEqual(build_number, 6)
-        self.assertEqual(APP_VERSION, "1.0.4")
+        self.assertEqual(version, "1.1.0")
+        self.assertEqual(build_number, 7)
+        self.assertEqual(APP_VERSION, "1.1.0")
         self.assertEqual(
             GITHUB_REPO_URL,
             "https://github.com/Toru8u/AntigravityEinkaufsliste",
@@ -43,13 +43,16 @@ class AppVersionTests(unittest.TestCase):
             )
 
     def test_flet_cli_reads_pyproject_metadata(self):
-        from flet_cli.utils.pyproject_toml import load_pyproject_toml
+        try:
+            from flet_cli.utils.pyproject_toml import load_pyproject_toml
+        except ImportError:
+            self.skipTest("flet_cli nicht installiert (Flet eingefroren)")
 
         project_dir = Path(__file__).resolve().parent
         get_pyproject = load_pyproject_toml(project_dir)
         self.assertEqual(get_pyproject("project.name"), "Einkaufsliste")
-        self.assertEqual(get_pyproject("project.version"), "1.0.4")
-        self.assertEqual(get_pyproject("tool.flet.build_number"), 6)
+        self.assertEqual(get_pyproject("project.version"), "1.1.0")
+        self.assertEqual(get_pyproject("tool.flet.build_number"), 7)
 
 
 if __name__ == "__main__":

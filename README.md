@@ -1,16 +1,16 @@
 # Einkaufsliste
 
-**Version:** 1.0.4 · **Lizenz:** [MIT](LICENSE) · **GitHub:** [Toru8u/AntigravityEinkaufsliste](https://github.com/Toru8u/AntigravityEinkaufsliste)
+**Version:** 1.1.0 · **Lizenz:** [MIT](LICENSE) · **GitHub:** [Toru8u/AntigravityEinkaufsliste](https://github.com/Toru8u/AntigravityEinkaufsliste)
 
-Eine schlanke Einkaufslisten-App auf Basis von [Flet](https://flet.dev/) für Desktop und Android, die eine ausgewählte Todoist-Aufgabe und deren Unteraufgaben als Einkaufsliste verwaltet.
+Eine schlanke **PWA-First**-Alltags-App auf Basis von Todoist für **🛍️ Einkaufen**, **🧼 Haushalt** und **👩‍🍳 Essensplan**. Die frühere Flet-App (Desktop/Android) ist auf Stand v1.0.4 eingefroren — es werden keine neuen nativen Builds mehr erstellt.
 
-## Funktionen
+## Funktionen (PWA)
 
-- **In-App-Einrichtung:** Todoist API-Token eingeben, offene Aufgaben laden und die gewünschte Einkaufslisten-Aufgabe (z. B. 🛒 Einkaufswagen) bequem per Klick auswählen.
-- **Automatische Produkt-Emojis:** Ergänzt bekannte Artikel beim Hinzufügen oder Sortieren automatisch um passende Emojis.
-- **Supermarkt-Sortierung:** Sortiert Artikel per Todoist Sync API nach frei priorisierbaren Kategorien (Obst & Gemüse, Kühlregal, Drogerie usw.).
-- **Schnellauswahl & Autovervollständigung:** Häufig gekaufte Artikel als konfigurierbare Favoriten-Chips mit einem Tipp hinzufügen oder per `+` die Menge erhöhen.
-- **Aufräumen:** Abgeschlossene Unteraufgaben der Einkaufsliste bei Bedarf gesammelt und endgültig aus Todoist entfernen.
+- **Drei Bereiche unter einem Dach:** Schnelle Bottom-Tab-Navigation für **🛍️ Einkaufen**, **🧼 Haushalt** und **👩‍🍳 Essensplan** mit offenen-Aufgaben-Badges.
+- **Abhaken & Wieder-Aktivieren:** Aufgaben lassen sich direkt per Kreis abhaken, landen ausgegraut im auf-/zuklappbaren Bereich **„Erledigt (N)“** und können jederzeit wieder geöffnet werden. Bereits abgehakte Einkaufsartikel werden beim erneuten Hinzufügen automatisch reaktiviert statt dupliziert.
+- **In-App-Einrichtung inkl. „Neu anlegen“:** Todoist API-Token eingeben, Aufgaben & Projekte laden und die drei Elternaufgaben auswählen — oder fehlende Aufgaben direkt aus der App im gewünschten Todoist-Projekt anlegen.
+- **Automatischer Einstellungs-Sync:** Listen-Zuordnungen, Favoriten, Kategorien-Reihenfolge und Auto-Sort werden als kompakter Block (`[einkaufsliste-config:v1]`) in der Beschreibung der Einkaufs-Aufgabe synchronisiert (bestehender Beschreibungstext bleibt erhalten; der API-Token wird niemals synchronisiert).
+- **Einkaufen-Komfort:** Automatische Produkt-Emojis, Supermarkt-Sortierung per Todoist Sync API, Favoriten-Chips, Autovervollständigung, Mengen-`+` und gesammeltes endgültiges Löschen erledigter Unteraufgaben.
 
 ## Web-App (GitHub Pages)
 
@@ -18,60 +18,24 @@ Die App läuft ohne Installation direkt im Browser (inkl. iPhone/iOS „Zum Home
 
 - **PWA öffnen:** https://toru8u.github.io/AntigravityEinkaufsliste/
 
-## Downloads
+## Eingefrorene Desktop-/Android-Version (v1.0.4)
 
-Fertige Builds für **Android (APK)**, **Windows**, **Linux** und **macOS** werden automatisch über GitHub Actions erstellt und unter [Releases](https://github.com/Toru8u/AntigravityEinkaufsliste/releases) bereitgestellt.
-
-### macOS-Hinweis (Gatekeeper)
-
-Da das macOS-App-Bundle nicht von Apple notarisiert/signiert ist, blockiert macOS Gatekeeper den ersten Start nach dem Entpacken der ZIP-Datei unter Umständen. Entferne in diesem Fall im Terminal einmalig das Quarantäne-Attribut:
-
-```bash
-xattr -drs com.apple.quarantine Einkaufsliste.app
-open Einkaufsliste.app
-```
-
-## Installation & Start
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt "flet[all]==0.28.3"
-python main.py
-```
-
-Alternativ mit der Flet CLI:
-
-```bash
-flet run
-```
-
-## Konfiguration
-
-Jede Nutzerin und jeder Nutzer verwendet den eigenen persönlichen Todoist API-Token (`Todoist → Einstellungen → Integrationen → Entwickler`).
-
-### Option 1: Direkt in der App (empfohlen für Desktop & Mobil)
-
-1. App starten (beim ersten Start ohne Konfiguration öffnet sich der Einrichtungsdialog automatisch; später erreichbar über **Einstellungen → Todoist-Verbindung**).
-2. Deinen **Todoist API-Token** eingeben und auf **„Aufgaben laden“** klicken.
-3. Deine Einkaufslisten-Aufgabe aus der Liste anklicken (oder filtern) und mit **„Speichern“** übernehmen.
-
-Die Einstellungen werden lokal in `page.client_storage` gespeichert.
-
-### Option 2: `.env`-Datei oder Umgebungsvariablen (Desktop)
-
-Für den Desktop-Einsatz können `TODOIST_API_TOKEN` und optional `TODOIST_SHOPPING_TASK_ID` auch über Umgebungsvariablen oder eine lokale `.env`-Datei bereitgestellt werden:
-
-```bash
-cp .env.example .env
-```
-
-Anschließend die Werte in `.env` eintragen. `.env` steht in `.gitignore` und wird nicht ins Repository übernommen. Gespeicherte Werte aus der App haben Vorrang vor `.env` bzw. Umgebungsvariablen.
+Die Flet-Version wird nicht weiterentwickelt. Ältere Builds bleiben bei Bedarf unter [Releases](https://github.com/Toru8u/AntigravityEinkaufsliste/releases) verfügbar.
 
 ## Tests ausführen
 
 ```bash
+# Python-Tests (Katalog- & Regelbasis)
 .venv/bin/python -m unittest discover -v
+
+# PWA-Logik-Tests (Node.js)
+node --test tests/web/*.test.js
+```
+
+Nach Änderungen an den Python-Katalogregeln oder der Version in `pyproject.toml` den Web-Katalog neu erzeugen:
+
+```bash
+.venv/bin/python web/export_catalog.py
 ```
 
 ## Rechtlicher Hinweis
