@@ -20,3 +20,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Personal receipt PDFs used locally for price calibration
+kassenzettel/

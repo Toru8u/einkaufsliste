@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "build_number": 10,
+  "version": "1.4.0",
+  "build_number": 11,
   "github_repo_url": "https://github.com/Toru8u/AntigravityEinkaufsliste",
   "categories": {
     "gemuese": {
@@ -1606,6 +1606,1384 @@
       "emoji": "💡",
       "substrings": [
         "glühbirne"
+      ],
+      "word_patterns": []
+    }
+  ],
+  "price_override_rules": [
+    {
+      "unit_price": 0.65,
+      "label": "500 g Packung",
+      "substrings": [
+        "passierte tomaten",
+        "dosentomaten",
+        "stückige tomaten",
+        "gehackte tomaten"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.09,
+      "label": "Tube",
+      "substrings": [
+        "tomatenmark"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.86,
+      "label": "Glas",
+      "substrings": [
+        "gewürzgurke",
+        "essiggurke",
+        "saure gurke",
+        "cornichon"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.55,
+      "label": "400 ml Dose",
+      "substrings": [
+        "kokosmilch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.39,
+      "label": "Packung",
+      "substrings": [
+        "milchschnitte"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.55,
+      "label": "500 g",
+      "substrings": [
+        "milchreis"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.89,
+      "label": "1 Stück",
+      "substrings": [
+        "süßkartoffel",
+        "suesskartoffel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.89,
+      "label": "Becher",
+      "substrings": [
+        "kartoffelsalat"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.69,
+      "label": "Bund",
+      "substrings": [
+        "lauchzwiebel",
+        "frühlingszwiebel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.59,
+      "label": "200 g Becher",
+      "substrings": [
+        "saure sahne"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.39,
+      "label": "Becher",
+      "substrings": [
+        "sour cream"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "1 Stück",
+      "substrings": [
+        "kräuterbaguette"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.75,
+      "label": "1 Stück",
+      "substrings": [
+        "franzbrötchen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.59,
+      "label": "1 Stück",
+      "substrings": [
+        "schokobrötchen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.29,
+      "label": "Packung",
+      "substrings": [
+        "landbrötchen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Packung",
+      "substrings": [
+        "knusperbrezel",
+        "salzbrezel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.25,
+      "label": "1 kg",
+      "substrings": [
+        "dinkelmehl"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.39,
+      "label": "Packung",
+      "substrings": [
+        "semmelbrösel",
+        "paniermehl"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.49,
+      "label": "250 g",
+      "substrings": [
+        "puderzucker"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 4.99,
+      "label": "Flasche Bio",
+      "substrings": [
+        "olivenöl",
+        "olivenoel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Flasche",
+      "substrings": [
+        "rapsöl",
+        "rapsoel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.19,
+      "label": "Flasche",
+      "substrings": [
+        "reisessig"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Flasche",
+      "substrings": [
+        "balsamico"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Dose (ohne Pfand)",
+      "substrings": [
+        "apfelwein",
+        "bembel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.55,
+      "label": "1 L Bio",
+      "substrings": [
+        "apfelsaft"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "1 L (ohne Pfand)",
+      "substrings": [
+        "orangensaft",
+        "o-saft"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "750 ml",
+      "substrings": [
+        "limettensaft"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.45,
+      "label": "Glas Bio",
+      "substrings": [
+        "apfelmark",
+        "apfelmus"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 11.99,
+      "label": "1 kg Bohnen",
+      "substrings": [
+        "kaffeebohne",
+        "espressobohne"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.29,
+      "label": "Flasche (ohne Pfand)",
+      "substrings": [
+        "hefeweizen",
+        "weizenbier",
+        "erdinger"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.45,
+      "label": "Packung",
+      "substrings": [
+        "scheibenkäse",
+        "gouda scheiben"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.79,
+      "label": "Packung",
+      "substrings": [
+        "streukäse",
+        "reibekäse",
+        "geriebener käse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.69,
+      "label": "Becher",
+      "substrings": [
+        "frischkäse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.59,
+      "label": "Packung",
+      "substrings": [
+        "hirtenkäse",
+        "feta",
+        "patros"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.29,
+      "label": "Packung",
+      "substrings": [
+        "raclette"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.99,
+      "label": "Packung",
+      "substrings": [
+        "leberkäse",
+        "fleischkäse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 5.49,
+      "label": "Stück",
+      "substrings": [
+        "bergkäse",
+        "gruyère",
+        "gruyere"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 4.99,
+      "label": "Flasche",
+      "substrings": [
+        "sojasauce",
+        "sojasoße",
+        "sojasosse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.79,
+      "label": "Packung",
+      "substrings": [
+        "sojagranulat",
+        "soja granulat"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.29,
+      "label": "Packung",
+      "substrings": [
+        "backkakao",
+        "back-kakao",
+        "kakaopulver"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.79,
+      "label": "200 g",
+      "substrings": [
+        "kuvertüre",
+        "kuvertuere"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "ca. 125 g",
+      "substrings": [
+        "pfefferschinken",
+        "pfeffer schinken"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.89,
+      "label": "500 g Packung",
+      "substrings": [
+        "toastbrot",
+        "vollkorntoast",
+        "sandwichtoast"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Packung",
+      "substrings": [
+        "knuspermüsli",
+        "müsli",
+        "muesli"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.79,
+      "label": "Packung",
+      "substrings": [
+        "stremellachs"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.49,
+      "label": "Packung",
+      "substrings": [
+        "räucherlachs",
+        "raeucherlachs"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.79,
+      "label": "Packung",
+      "substrings": [
+        "backofenfisch",
+        "backofen fisch",
+        "fischstäbchen",
+        "fischstaebchen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 4.49,
+      "label": "Packung",
+      "substrings": [
+        "fonduefleisch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Packung",
+      "substrings": [
+        "veganes hack",
+        "veg. hack",
+        "hack veg",
+        "tofu gehackt"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Packung",
+      "substrings": [
+        "veggie burger",
+        "sensational burger",
+        "gemüsebällchen",
+        "falafel",
+        "nuggetz"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.69,
+      "label": "1 Stück",
+      "substrings": [
+        "buttercroissant",
+        "laugenbuttercrois",
+        "croissant"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.22,
+      "label": "Packung Bio",
+      "substrings": [
+        "sonnenblumenkern"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.24,
+      "label": "Glas Bio",
+      "substrings": [
+        "gemüsebrühe",
+        "brühe",
+        "bruehe"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.39,
+      "label": "Glas",
+      "substrings": [
+        "bratenfond",
+        "braten fond"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Bund / Topf",
+      "substrings": [
+        "kräuter der provence",
+        "kräutertopf",
+        "petersilie"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "Bund",
+      "substrings": [
+        "schnittlauch",
+        "koriander"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.69,
+      "label": "Packung",
+      "substrings": [
+        "kinder riegel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.69,
+      "label": "Packung",
+      "substrings": [
+        "duplo"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "Packung",
+      "substrings": [
+        "knoppers"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.69,
+      "label": "600 g Packung",
+      "substrings": [
+        "spekulatius"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.29,
+      "label": "Packung",
+      "substrings": [
+        "schokowaffel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.69,
+      "label": "Packung",
+      "substrings": [
+        "doppelkeks"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "200 g Packung",
+      "substrings": [
+        "walnuss",
+        "walnüsse",
+        "walnuesse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Dose / Packung",
+      "substrings": [
+        "erdnuss",
+        "erdnüsse",
+        "erdnuesse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.06,
+      "label": "Packung",
+      "substrings": [
+        "studentenfutter"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.1,
+      "label": "ca. 750 g",
+      "substrings": [
+        "rotkohl"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.75,
+      "label": "1 Kopf Bio",
+      "substrings": [
+        "blumenkohl"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "1 Stück",
+      "substrings": [
+        "kohlrabi"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.79,
+      "label": "Packung",
+      "substrings": [
+        "piccolini",
+        "pizza"
+      ],
+      "word_patterns": []
+    }
+  ],
+  "product_price_rules": [
+    {
+      "unit_price": 1.35,
+      "label": "1 L Bio-Milch",
+      "substrings": [
+        "milch",
+        "frischmilch",
+        "vollmilch",
+        "h-milch",
+        "esl-milch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "250 g",
+      "substrings": [
+        "butter"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.89,
+      "label": "Packung Bio-Eier",
+      "substrings": [
+        "bio-eier",
+        "bioeier",
+        "hühnereier"
+      ],
+      "word_patterns": [
+        "\\beier\\b",
+        "\\bei\\b"
+      ]
+    },
+    {
+      "unit_price": 0.69,
+      "label": "500 g Becher",
+      "substrings": [
+        "quark",
+        "speisequark",
+        "magerquark"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.09,
+      "label": "Becher",
+      "substrings": [
+        "joghurt",
+        "naturjoghurt"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "200 g Becher",
+      "substrings": [
+        "schlagsahne",
+        "sahne"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Becher",
+      "substrings": [
+        "crème fraîche",
+        "creme fraiche",
+        "creme fraîche"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "Becher",
+      "substrings": [
+        "schmand"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.75,
+      "label": "500 g",
+      "substrings": [
+        "mascarpone"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.79,
+      "label": "Packung",
+      "substrings": [
+        "gouda"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Packung",
+      "substrings": [
+        "halloumi"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.89,
+      "label": "125 g",
+      "substrings": [
+        "mozzarella"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 4.49,
+      "label": "Stück",
+      "substrings": [
+        "parmesan",
+        "parmigiano"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.49,
+      "label": "Stück",
+      "substrings": [
+        "grana padano"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.39,
+      "label": "Becher Bio",
+      "substrings": [
+        "hummus"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.29,
+      "label": "Packung",
+      "substrings": [
+        "tofu"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.15,
+      "label": "Packung",
+      "substrings": [
+        "knöpfle",
+        "spätzle",
+        "spaetzle"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.15,
+      "label": "Würfel",
+      "substrings": [
+        "backhefe",
+        "frischhefe"
+      ],
+      "word_patterns": [
+        "\\bhefe\\b"
+      ]
+    },
+    {
+      "unit_price": 1.65,
+      "label": "Packung",
+      "substrings": [
+        "olive"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.45,
+      "label": "Packung",
+      "substrings": [],
+      "word_patterns": [
+        "\\bkäse\\b",
+        "\\bkaese\\b"
+      ]
+    },
+    {
+      "unit_price": 1.29,
+      "label": "1 Stück",
+      "substrings": [
+        "gurke"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Packung",
+      "substrings": [
+        "tomate",
+        "cocktailtomate",
+        "romatomate"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "1 kg Bio",
+      "substrings": [
+        "karotte",
+        "möhre",
+        "moehre"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.95,
+      "label": "ca. 1 kg Bio",
+      "substrings": [
+        "banane"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.99,
+      "label": "Beutel",
+      "substrings": [
+        "apfel",
+        "äpfel",
+        "aepfel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "ca. 450 g",
+      "substrings": [
+        "birne"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 5.49,
+      "label": "300 g",
+      "substrings": [
+        "heidelbeere",
+        "blaubeere"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "125 g",
+      "substrings": [
+        "himbeere"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.55,
+      "label": "1 kg",
+      "substrings": [
+        "zwiebel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.8,
+      "label": "1 Knolle",
+      "substrings": [
+        "knoblauch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.39,
+      "label": "Beutel",
+      "substrings": [
+        "kartoffel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.79,
+      "label": "500 g",
+      "substrings": [
+        "paprika"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.19,
+      "label": "500 g",
+      "substrings": [
+        "brokkoli",
+        "broccoli"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.29,
+      "label": "Packung",
+      "substrings": [
+        "champignon",
+        "pilze"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.89,
+      "label": "ca. 450 g",
+      "substrings": [
+        "zucchini"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "150 g",
+      "substrings": [
+        "babyspinat",
+        "spinat"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Packung / Kopf",
+      "substrings": [
+        "salat",
+        "pflücksalat",
+        "feldsalat",
+        "rucola"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "Bund / 200 g",
+      "substrings": [
+        "radieschen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "1 Knolle",
+      "substrings": [
+        "sellerie"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.29,
+      "label": "200 g Bio",
+      "substrings": [
+        "ingwer"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "100 g",
+      "substrings": [
+        "peperoni",
+        "chili"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.39,
+      "label": "1 Stück",
+      "substrings": [
+        "brötchen",
+        "broetchen",
+        "krüstchen",
+        "semmel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.39,
+      "label": "1 Stück",
+      "substrings": [
+        "brezel",
+        "laugenbrezel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.39,
+      "label": "1 Stück",
+      "substrings": [
+        "laugenstange"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.85,
+      "label": "1 Stück",
+      "substrings": [
+        "baguette"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.39,
+      "label": "1 Laib",
+      "substrings": [
+        "krustenbrot",
+        "wurzelbrot",
+        "vollkornbrot",
+        "mischbrot"
+      ],
+      "word_patterns": [
+        "\\bbrot\\b"
+      ]
+    },
+    {
+      "unit_price": 2.49,
+      "label": "ca. 165 g",
+      "substrings": [
+        "salami"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "ca. 120 g",
+      "substrings": [
+        "schinken"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 3.69,
+      "label": "Packung",
+      "substrings": [
+        "wiener",
+        "würstchen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 9.78,
+      "label": "XXL Packung",
+      "substrings": [
+        "gulasch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 8.99,
+      "label": "Packung",
+      "substrings": [
+        "schnitzel"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.99,
+      "label": "Packung",
+      "substrings": [
+        "lachsforelle",
+        "lachs"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.85,
+      "label": "500 g Bio",
+      "substrings": [
+        "spaghetti",
+        "nudeln",
+        "penne",
+        "fusilli"
+      ],
+      "word_patterns": [
+        "\\bpasta\\b"
+      ]
+    },
+    {
+      "unit_price": 1.95,
+      "label": "500 g Bio",
+      "substrings": [
+        "naturreis",
+        "basmatireis",
+        "jasminreis",
+        "vollkornreis"
+      ],
+      "word_patterns": [
+        "\\breis\\b"
+      ]
+    },
+    {
+      "unit_price": 1.05,
+      "label": "500 g Bio",
+      "substrings": [
+        "bulgur"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.05,
+      "label": "500 g Bio",
+      "substrings": [
+        "couscous"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.75,
+      "label": "Packung Bio",
+      "substrings": [
+        "quinoa"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.85,
+      "label": "500 g Bio",
+      "substrings": [
+        "haferflocken"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.45,
+      "label": "Packung / Dose",
+      "substrings": [
+        "linsen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.89,
+      "label": "Dose",
+      "substrings": [
+        "kidneybohne",
+        "bohnen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.59,
+      "label": "Dose",
+      "substrings": [
+        "kichererbse"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.25,
+      "label": "Dose",
+      "substrings": [
+        "goldmais",
+        "dosenmais"
+      ],
+      "word_patterns": [
+        "\\bmais\\b"
+      ]
+    },
+    {
+      "unit_price": 1.25,
+      "label": "Dose",
+      "substrings": [
+        "erbsen"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.85,
+      "label": "1 kg Bio",
+      "substrings": [
+        "weizenmehl"
+      ],
+      "word_patterns": [
+        "\\bmehl\\b"
+      ]
+    },
+    {
+      "unit_price": 0.99,
+      "label": "1 kg",
+      "substrings": [],
+      "word_patterns": [
+        "\\bzucker\\b"
+      ]
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Glas",
+      "substrings": [
+        "marmelade",
+        "konfitüre",
+        "konfituere"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.59,
+      "label": "Glas",
+      "substrings": [
+        "pesto"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Tube / Glas",
+      "substrings": [
+        "senf"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.99,
+      "label": "Glas",
+      "substrings": [
+        "meerrettich"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.99,
+      "label": "Flasche",
+      "substrings": [
+        "sriracha"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Gewürz Bio",
+      "substrings": [
+        "curry"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.69,
+      "label": "Gewürz",
+      "substrings": [
+        "pfeffer"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.49,
+      "label": "Flasche",
+      "substrings": [
+        "essig"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.49,
+      "label": "Flasche",
+      "substrings": [],
+      "word_patterns": [
+        "\\böl\\b",
+        "\\boel\\b"
+      ]
+    },
+    {
+      "unit_price": 3.39,
+      "label": "1 Kasten (ohne Pfand)",
+      "substrings": [
+        "sprudel",
+        "mineralwasser",
+        "klosterquelle"
+      ],
+      "word_patterns": [
+        "\\bwasser\\b"
+      ]
+    },
+    {
+      "unit_price": 0.65,
+      "label": "Dose / Flasche (ohne Pfand)",
+      "substrings": [
+        "pils"
+      ],
+      "word_patterns": [
+        "\\bbier\\b"
+      ]
+    },
+    {
+      "unit_price": 2.99,
+      "label": "Flasche",
+      "substrings": [
+        "rotkäppchen",
+        "freixenet",
+        "sekt",
+        "prosecco"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 2.79,
+      "label": "Flasche",
+      "substrings": [
+        "rotwein",
+        "weißwein",
+        "weisswein",
+        "merlot"
+      ],
+      "word_patterns": [
+        "\\bwein\\b"
+      ]
+    },
+    {
+      "unit_price": 11.99,
+      "label": "1 kg",
+      "substrings": [
+        "kaffee"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Tüte",
+      "substrings": [
+        "chips",
+        "crunchips",
+        "chipsfrisch"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Packung",
+      "substrings": [
+        "salzstangen",
+        "saltletts"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.99,
+      "label": "Tafel",
+      "substrings": [
+        "schokolade",
+        "ritter sport",
+        "milka"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 0.79,
+      "label": "Tüte",
+      "substrings": [
+        "gummibärchen",
+        "goldbären",
+        "haribo",
+        "fruchtgummi"
+      ],
+      "word_patterns": []
+    },
+    {
+      "unit_price": 1.69,
+      "label": "Packung",
+      "substrings": [
+        "keks",
+        "kekse"
       ],
       "word_patterns": []
     }

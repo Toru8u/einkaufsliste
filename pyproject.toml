@@ -1,6 +1,6 @@
 [project]
 name = "Einkaufsliste"
-version = "1.3.0"
+version = "1.4.0"
 
 [project.urls]
 Homepage = "https://github.com/Toru8u/AntigravityEinkaufsliste"
@@ -8,7 +8,7 @@ Repository = "https://github.com/Toru8u/AntigravityEinkaufsliste"
 
 [tool.flet]
 product = "Einkaufsliste"
-build_number = 10
+build_number = 11
 
 [tool.flet.app]
 exclude = [
@@ -26,11 +26,13 @@ exclude = [
     "test_auto_actions.py",
     "test_categorizer.py",
     "test_emoji_enricher.py",
+    "test_price_estimator.py",
     "test_quantity.py",
     "test_quick_add.py",
     "test_todoist_cleanup.py",
     "test_todoist_config.py",
     "test_web_catalog.py",
+    "kassenzettel",
     "web",
 ]
 

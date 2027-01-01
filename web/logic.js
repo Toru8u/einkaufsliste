@@ -36,6 +36,15 @@ function compileRuleGroup(rules, isCategory) {
   }));
 }
 
+function compilePriceRuleGroup(rules) {
+  return (rules || []).map((rule) => ({
+    unitPrice: Number(rule.unit_price),
+    label: String(rule.label || ""),
+    substrings: rule.substrings || [],
+    regexes: (rule.word_patterns || []).map(compileWordPattern),
+  }));
+}
+
 export function prepareCatalog(rawCatalog) {
   return {
     ...rawCatalog,
@@ -51,6 +60,12 @@ export function prepareCatalog(rawCatalog) {
     _compiledProductEmojis: compileRuleGroup(
       rawCatalog.product_emoji_rules,
       false
+    ),
+    _compiledPriceOverrides: compilePriceRuleGroup(
+      rawCatalog.price_override_rules
+    ),
+    _compiledProductPrices: compilePriceRuleGroup(
+      rawCatalog.product_price_rules
     ),
   };
 }
@@ -594,6 +609,7 @@ export function sanitizeSyncedConfig(rawConfig, catalog) {
     categoryOrder: normalizeCategoryOrder(source.categoryOrder, catalog),
     favorites: normalizeQuickAddItems(source.favorites, catalog),
     autoSort: parseBoolPref(source.autoSort, false),
+    customPrices: normalizeCustomPrices(source.customPrices),
   };
 }
 
@@ -1465,4 +1481,224 @@ export function buildMealTaskPayload({
   }
 
   return payload;
+}
+
+const PRICE_LEADING_MULTIPLIER_RE = /^(\d+)\s*[xX×]\s+/;
+const PRICE_LEADING_UNIT_QTY_RE =
+  /^(\d+)\s*(?:mal|st\.?|stück|stk\.?|pkg\.?|packung(?:en)?|pck\.?|becher|glas|gläser|dose(?:n)?|flasche(?:n)?|netz(?:e)?|bund|kasten|kästen|tafel(?:n)?|tüte(?:n)?|rolle(?:n)?|kugel(?:n)?|scheibe(?:n)?|knolle(?:n)?|kopf|köpfe|stange(?:n)?)\b/i;
+const PRICE_BARE_LEADING_QTY_RE = /^(\d+)\s+(?!(?:kg|g|mg|l|ml|cl|dl)\b|\d|%)/i;
+const PRICE_TRAILING_MULTIPLIER_RE = /\s+\(?(\d+)\s*[xX×]\)?$/;
+
+export function parseItemQuantity(text) {
+  const cleaned = stripEmojis(text).trim();
+  if (!cleaned) {
+    return 1;
+  }
+
+  let match = PRICE_LEADING_MULTIPLIER_RE.exec(cleaned);
+  if (match) {
+    return Math.max(Number.parseInt(match[1], 10), 1);
+  }
+
+  match = PRICE_LEADING_UNIT_QTY_RE.exec(cleaned);
+  if (match) {
+    return Math.max(Number.parseInt(match[1], 10), 1);
+  }
+
+  match = PRICE_BARE_LEADING_QTY_RE.exec(cleaned);
+  if (match) {
+    const count = Number.parseInt(match[1], 10);
+    if (count >= 1 && count <= 99) {
+      return count;
+    }
+  }
+
+  match = PRICE_TRAILING_MULTIPLIER_RE.exec(cleaned);
+  if (match) {
+    const count = Number.parseInt(match[1], 10);
+    if (count >= 1 && count <= 99) {
+      return count;
+    }
+  }
+
+  return 1;
+}
+
+export function normalizePriceKey(name) {
+  const cleaned = stripEmojis(name)
+    .trim()
+    .replace(PRICE_TRAILING_MULTIPLIER_RE, "")
+    .trim();
+  return normalizeItemName(cleaned);
+}
+
+export function parseEuroInput(text) {
+  const raw = String(text ?? "")
+    .trim()
+    .replace(/€/g, "")
+    .replace(/eur/gi, "")
+    .replace(/\s+/g, "");
+  if (!raw) {
+    return null;
+  }
+  const normalized = raw.includes(",")
+    ? raw.replace(/\./g, "").replace(",", ".")
+    : raw;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) {
+    return null;
+  }
+  const value = Number.parseFloat(normalized);
+  if (!Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return Math.round(value * 100) / 100;
+}
+
+export function formatEuro(amount) {
+  const num = Number(amount);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${safe.toFixed(2).replace(".", ",")} €`;
+}
+
+export function normalizeCustomPrices(rawPrices) {
+  const result = {};
+  if (!rawPrices || typeof rawPrices !== "object" || Array.isArray(rawPrices)) {
+    return result;
+  }
+  for (const [rawKey, rawValue] of Object.entries(rawPrices)) {
+    const key = normalizePriceKey(rawKey);
+    const num =
+      typeof rawValue === "string" ? parseEuroInput(rawValue) : Number(rawValue);
+    if (key && Number.isFinite(num) && num > 0) {
+      result[key] = Math.round(num * 100) / 100;
+    }
+  }
+  return result;
+}
+
+function matchCustomPrice(normalized, rawLower, customPrices) {
+  if (!customPrices || typeof customPrices !== "object") {
+    return null;
+  }
+  const cleanedMap = new Map();
+  for (const [key, value] of Object.entries(customPrices)) {
+    const cleanKey = normalizePriceKey(key);
+    const num = Number(value);
+    if (cleanKey && Number.isFinite(num) && num > 0) {
+      cleanedMap.set(cleanKey, Math.round(num * 100) / 100);
+    }
+  }
+
+  for (const candidate of [normalized, rawLower]) {
+    if (cleanedMap.has(candidate)) {
+      return cleanedMap.get(candidate);
+    }
+  }
+
+  const keysByLength = [...cleanedMap.keys()].sort((a, b) => b.length - a.length);
+  for (const key of keysByLength) {
+    if (key.length >= 3 && normalized.includes(key)) {
+      return cleanedMap.get(key);
+    }
+  }
+  return null;
+}
+
+function roundMoney(amount) {
+  return Math.round(Number(amount) * 100) / 100;
+}
+
+export function estimateItemPrice(name, rawCatalog, customPrices = null) {
+  const catalog = ensurePrepared(rawCatalog);
+  const rawNoEmoji = stripEmojis(name).trim();
+  if (!rawNoEmoji) {
+    return null;
+  }
+
+  const quantity = parseItemQuantity(name);
+  const rawWithoutTrailing = rawNoEmoji
+    .replace(PRICE_TRAILING_MULTIPLIER_RE, "")
+    .trim();
+  const rawLower = rawWithoutTrailing.toLowerCase();
+  const lookupNorm = normalizePriceKey(name);
+
+  const customMatch = matchCustomPrice(lookupNorm, rawLower, customPrices);
+  if (customMatch !== null) {
+    return {
+      unitPrice: customMatch,
+      quantity,
+      totalPrice: roundMoney(customMatch * quantity),
+      label: "Eigener Preis",
+      source: "custom",
+    };
+  }
+
+  for (const candidate of [lookupNorm, rawLower]) {
+    for (const rule of catalog._compiledPriceOverrides || []) {
+      if (matchesRule(candidate, rule)) {
+        const unit = roundMoney(rule.unitPrice);
+        return {
+          unitPrice: unit,
+          quantity,
+          totalPrice: roundMoney(unit * quantity),
+          label: rule.label,
+          source: "catalog",
+        };
+      }
+    }
+  }
+
+  for (const candidate of [lookupNorm, rawLower]) {
+    for (const rule of catalog._compiledProductPrices || []) {
+      if (matchesRule(candidate, rule)) {
+        const unit = roundMoney(rule.unitPrice);
+        return {
+          unitPrice: unit,
+          quantity,
+          totalPrice: roundMoney(unit * quantity),
+          label: rule.label,
+          source: "catalog",
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function calculateShoppingTotal(tasks, rawCatalog, customPrices = null) {
+  const catalog = ensurePrepared(rawCatalog);
+  let total = 0;
+  let pricedCount = 0;
+  let unpricedCount = 0;
+  let totalCount = 0;
+  let totalUnits = 0;
+  const byTaskId = {};
+
+  for (const task of tasks || []) {
+    const content = typeof task === "string" ? task : String(task?.content || "");
+    const taskId = typeof task === "object" && task?.id !== undefined ? String(task.id) : "";
+    totalCount += 1;
+    const qty = parseItemQuantity(content);
+    totalUnits += qty;
+    const estimate = estimateItemPrice(content, catalog, customPrices);
+    if (taskId) {
+      byTaskId[taskId] = estimate;
+    }
+    if (estimate === null) {
+      unpricedCount += 1;
+    } else {
+      pricedCount += 1;
+      total += estimate.totalPrice;
+    }
+  }
+
+  return {
+    total: roundMoney(total),
+    pricedCount,
+    unpricedCount,
+    totalCount,
+    totalUnits,
+    byTaskId,
+  };
 }

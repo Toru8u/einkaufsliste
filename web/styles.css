@@ -1196,6 +1196,139 @@ dialog::backdrop {
   text-decoration: none;
 }
 
+.price-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--border));
+  background: color-mix(in srgb, var(--brand) 8%, var(--surface));
+}
+
+.price-summary[hidden] {
+  display: none;
+}
+
+.price-summary-main {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.price-summary-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.price-summary-total {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.price-summary-meta {
+  width: 100%;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.task-price-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.task-price-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.task-price-btn.is-custom {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+}
+
+.task-price-btn.is-missing {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+
+.prices-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prices-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prices-section-title {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.price-list-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.price-list-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.price-list-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.price-list-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.price-list-value {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 @media (max-width: 480px) {
   .app-shell {
     padding: 0 10px calc(86px + env(safe-area-inset-bottom));

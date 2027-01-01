@@ -17,6 +17,7 @@ from categorizer import (
     _OVERRIDE_RULES,
 )
 from emoji_enricher import _EMOJI_OVERRIDE_RULES, _PRODUCT_EMOJI_RULES
+from price_estimator import _PRICE_OVERRIDE_RULES, _PRODUCT_PRICE_RULES
 from quick_add import COMMON_AUTOCOMPLETE_PRODUCTS, DEFAULT_QUICK_ADD_ITEMS
 
 
@@ -67,6 +68,24 @@ def build_catalog() -> dict[str, Any]:
                 "word_patterns": list(rule.word_patterns),
             }
             for rule in _PRODUCT_EMOJI_RULES
+        ],
+        "price_override_rules": [
+            {
+                "unit_price": rule.unit_price,
+                "label": rule.label,
+                "substrings": list(rule.substrings),
+                "word_patterns": list(rule.word_patterns),
+            }
+            for rule in _PRICE_OVERRIDE_RULES
+        ],
+        "product_price_rules": [
+            {
+                "unit_price": rule.unit_price,
+                "label": rule.label,
+                "substrings": list(rule.substrings),
+                "word_patterns": list(rule.word_patterns),
+            }
+            for rule in _PRODUCT_PRICE_RULES
         ],
         "default_quick_add_items": [
             item.to_dict() for item in DEFAULT_QUICK_ADD_ITEMS

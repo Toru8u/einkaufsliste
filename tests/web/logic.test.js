@@ -10,13 +10,16 @@ import {
   buildHaushaltTaskPayload,
   buildMealTaskPayload,
   buildShoppingDueUpdatePayload,
+  calculateShoppingTotal,
   computeQuickDateString,
+  estimateItemPrice,
   extractDueEditorValues,
   extractMealDescriptionParts,
   filterEssensplanTasks,
   filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
+  formatEuro,
   getEssensplanFilterCounts,
   getHaushaltFilterCounts,
   getPriorityMeta,
@@ -27,7 +30,11 @@ import {
   hasExplicitQuantity,
   mergeConfigIntoDescription,
   normalizeCompletedTasks,
+  normalizeCustomPrices,
+  normalizePriceKey,
   parseConfigFromDescription,
+  parseEuroInput,
+  parseItemQuantity,
   parseTextWithLinks,
   partitionTasksByParent,
   planShoppingAddAction,
@@ -659,5 +666,111 @@ describe("essensplan description links, upcoming days, grouping, filtering, and 
         due_date: "2026-12-31",
       }
     );
+  });
+});
+
+describe("shopping price estimation and quantities", () => {
+  it("parses item quantities identically to Python", () => {
+    const cases = [
+      ["Milch", 1],
+      ["2x Milch 🥛", 2],
+      ["3x Vollkornbrot", 3],
+      ["4x Laugenbrezel 🥨", 4],
+      ["3× Apfel", 3],
+      ["4 mal Joghurt", 4],
+      ["3 Stück Gurke", 3],
+      ["2 Becher Quark", 2],
+      ["4 Dosen Kidneybohnen", 4],
+      ["3 Brezeln", 3],
+      ["4 Gurken", 4],
+      ["2x 500g Quark", 2],
+      ["500g Quark", 1],
+      ["1,5 kg Kartoffeln", 1],
+      ["5,0 Original Pils", 1],
+      ["🥚 3x Eier", 3],
+      ["Milch 2x 🥛", 2],
+      ["Milch (3x)", 3],
+    ];
+    for (const [raw, expected] of cases) {
+      assert.equal(parseItemQuantity(raw), expected, `Failed for ${raw}`);
+    }
+    assert.equal(normalizePriceKey("3x Milch 🥛"), "milch");
+    assert.equal(normalizePriceKey("Milch 2x 🥛"), "milch");
+  });
+
+  it("parses and formats Euro amounts cleanly", () => {
+    assert.equal(parseEuroInput("1,35"), 1.35);
+    assert.equal(parseEuroInput("1.35"), 1.35);
+    assert.equal(parseEuroInput("1,35 €"), 1.35);
+    assert.equal(parseEuroInput("2"), 2);
+    assert.equal(parseEuroInput("0"), null);
+    assert.equal(parseEuroInput("-1,50"), null);
+    assert.equal(parseEuroInput(""), null);
+    assert.equal(parseEuroInput("abc"), null);
+    assert.equal(formatEuro(1.35), "1,35 €");
+    assert.equal(formatEuro(12), "12,00 €");
+  });
+
+  it("normalizes custom prices and preserves them in synced config", () => {
+    const cleaned = normalizeCustomPrices({
+      "2x Milch 🥛": "1,19",
+      Zahnpasta: 2.5,
+      invalid: -3,
+      empty: "",
+    });
+    assert.deepEqual(cleaned, { milch: 1.19, zahnpasta: 2.5 });
+
+    const synced = sanitizeSyncedConfig(
+      {
+        v: 1,
+        lists: { haushalt: "1" },
+        customPrices: { "3x Butter": "1,29", bad: 0 },
+      },
+      catalog
+    );
+    assert.deepEqual(synced.customPrices, { butter: 1.29 });
+
+    const legacySynced = sanitizeSyncedConfig({ v: 1 }, catalog);
+    assert.deepEqual(legacySynced.customPrices, {});
+  });
+
+  it("estimates catalog and custom prices with override precedence and calculates totals", () => {
+    const passierte = estimateItemPrice("2x Passierte Tomaten", catalog);
+    assert.equal(passierte.unitPrice, 0.65);
+    assert.equal(passierte.quantity, 2);
+    assert.equal(passierte.totalPrice, 1.3);
+
+    assert.equal(estimateItemPrice("Kokosmilch", catalog).unitPrice, 1.55);
+    assert.equal(estimateItemPrice("Milch", catalog).unitPrice, 1.35);
+    assert.equal(estimateItemPrice("Zahnpasta", catalog), null);
+
+    const summary = calculateShoppingTotal(
+      [
+        { id: "1", content: "2x Milch 🥛" },
+        { id: "2", content: "4x Laugenbrezel" },
+        { id: "3", content: "Zahnpasta" },
+        { id: "4", content: "3x Gurke" },
+      ],
+      catalog
+    );
+    assert.equal(summary.total, 8.13);
+    assert.equal(summary.pricedCount, 3);
+    assert.equal(summary.unpricedCount, 1);
+    assert.equal(summary.totalCount, 4);
+    assert.equal(summary.totalUnits, 10);
+    assert.equal(summary.byTaskId["1"].totalPrice, 2.7);
+    assert.equal(summary.byTaskId["3"], null);
+
+    const withCustom = calculateShoppingTotal(
+      [
+        { id: "1", content: "2x Milch 🥛" },
+        { id: "3", content: "3x Zahnpasta" },
+      ],
+      catalog,
+      { milch: 1.19, zahnpasta: 2.5 }
+    );
+    assert.equal(withCustom.total, 9.88);
+    assert.equal(withCustom.unpricedCount, 0);
+    assert.equal(withCustom.byTaskId["1"].source, "custom");
   });
 });

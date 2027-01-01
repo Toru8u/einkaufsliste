@@ -5,9 +5,11 @@ import {
   buildHaushaltTaskPayload,
   buildMealTaskPayload,
   buildShoppingDueUpdatePayload,
+  calculateShoppingTotal,
   categorizeItem,
   chipLabel,
   computeQuickDateString,
+  estimateItemPrice,
   extractDueEditorValues,
   extractMealDescriptionParts,
   filterCandidates,
@@ -15,6 +17,7 @@ import {
   filterHaushaltTasks,
   findBestCandidateForRole,
   formatDueDateLabel,
+  formatEuro,
   formatItemForList,
   getAutocompleteSuggestions,
   getEssensplanFilterCounts,
@@ -29,10 +32,13 @@ import {
   mergeConfigIntoDescription,
   normalizeCategoryOrder,
   normalizeCompletedTasks,
+  normalizeCustomPrices,
   normalizeItemName,
+  normalizePriceKey,
   normalizeQuickAddItems,
   parseBoolPref,
   parseConfigFromDescription,
+  parseEuroInput,
   parseTextWithLinks,
   partitionTasksByParent,
   planShoppingAddAction,
@@ -42,7 +48,7 @@ import {
   sortCandidatesForRole,
   sortHaushaltTasks,
   sortTasks,
-} from "./logic.js?v=10";
+} from "./logic.js?v=11";
 import {
   closeTask,
   createTask,
@@ -56,7 +62,7 @@ import {
   reopenTask,
   syncCommands,
   updateTask,
-} from "./todoist-api.js?v=10";
+} from "./todoist-api.js?v=11";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
@@ -65,6 +71,7 @@ const STORAGE_KEYS = {
   essensplanTaskId: "einkaufsliste.essensplan_task_id",
   categoryOrder: "einkaufsliste.category_order",
   quickAddItems: "einkaufsliste.quick_add_items",
+  customPrices: "einkaufsliste.custom_prices",
   autoSort: "einkaufsliste.auto_sort",
   autoRefresh: "einkaufsliste.auto_refresh",
   configUpdatedAt: "einkaufsliste.config_updated_at",
@@ -100,6 +107,7 @@ const state = {
   },
   categoryOrder: [],
   quickAddItems: [],
+  customPrices: {},
   autoSort: false,
   autoRefresh: false,
   configUpdatedAt: "",
@@ -152,6 +160,7 @@ const el = {
   menuSortBtn: document.getElementById("menuSortBtn"),
   menuFavoritesBtn: document.getElementById("menuFavoritesBtn"),
   menuCategoriesBtn: document.getElementById("menuCategoriesBtn"),
+  menuPricesBtn: document.getElementById("menuPricesBtn"),
   menuCleanupBtn: document.getElementById("menuCleanupBtn"),
   menuShoppingDivider: document.getElementById("menuShoppingDivider"),
   menuAutoSortBtn: document.getElementById("menuAutoSortBtn"),
@@ -170,6 +179,10 @@ const el = {
   emptyTitle: document.getElementById("emptyTitle"),
   emptyDesc: document.getElementById("emptyDesc"),
   emptySetupBtn: document.getElementById("emptySetupBtn"),
+  shoppingPriceSummary: document.getElementById("shoppingPriceSummary"),
+  shoppingPriceTotal: document.getElementById("shoppingPriceTotal"),
+  shoppingPriceMeta: document.getElementById("shoppingPriceMeta"),
+  openPricesFromSummaryBtn: document.getElementById("openPricesFromSummaryBtn"),
   taskList: document.getElementById("taskList"),
   completedSection: document.getElementById("completedSection"),
   completedSummary: document.getElementById("completedSummary"),
@@ -287,8 +300,22 @@ const el = {
   editTaskLabel: document.getElementById("editTaskLabel"),
   editTaskForm: document.getElementById("editTaskForm"),
   editTaskInput: document.getElementById("editTaskInput"),
+  editTaskPriceWrap: document.getElementById("editTaskPriceWrap"),
+  editTaskPriceInput: document.getElementById("editTaskPriceInput"),
+  clearEditTaskPriceBtn: document.getElementById("clearEditTaskPriceBtn"),
+  editTaskPriceHint: document.getElementById("editTaskPriceHint"),
   editTaskError: document.getElementById("editTaskError"),
   saveEditTaskBtn: document.getElementById("saveEditTaskBtn"),
+
+  pricesDialog: document.getElementById("pricesDialog"),
+  pricesForm: document.getElementById("pricesForm"),
+  priceNameInput: document.getElementById("priceNameInput"),
+  priceAmountInput: document.getElementById("priceAmountInput"),
+  priceSubmitBtn: document.getElementById("priceSubmitBtn"),
+  priceFormError: document.getElementById("priceFormError"),
+  pricesCurrentList: document.getElementById("pricesCurrentList"),
+  pricesCustomList: document.getElementById("pricesCustomList"),
+  resetCustomPricesBtn: document.getElementById("resetCustomPricesBtn"),
 };
 
 function isConfigured() {
@@ -486,6 +513,7 @@ function updateHeaderAndChrome() {
   el.menuSortBtn.hidden = !isShopping;
   el.menuFavoritesBtn.hidden = !isShopping;
   el.menuCategoriesBtn.hidden = !isShopping;
+  el.menuPricesBtn.hidden = !isShopping;
   el.menuAutoSortBtn.hidden = !isShopping;
   el.menuShoppingDivider.hidden = false;
 
@@ -634,7 +662,7 @@ function renderEmptyState() {
   return false;
 }
 
-function buildOpenTaskCard(task, tab) {
+function buildOpenTaskCard(task, tab, priceEstimate = null) {
   const li = document.createElement("li");
   li.className = "task-card";
 
@@ -656,10 +684,42 @@ function buildOpenTaskCard(task, tab) {
 
   if (tab === "shopping") {
     const category = categorizeItem(task.content, state.catalog);
-    const cat = document.createElement("div");
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+
+    const cat = document.createElement("span");
     cat.className = "task-category";
     cat.textContent = `${category.emoji} ${category.label}`;
-    main.appendChild(cat);
+    meta.appendChild(cat);
+
+    const priceBtn = document.createElement("button");
+    priceBtn.type = "button";
+    if (priceEstimate) {
+      const prefix = priceEstimate.source === "custom" ? "" : "~";
+      priceBtn.className = `task-price-btn${priceEstimate.source === "custom" ? " is-custom" : ""}`;
+      if (priceEstimate.quantity > 1) {
+        priceBtn.textContent = `${priceEstimate.quantity}× ${formatEuro(priceEstimate.unitPrice)} = ${prefix}${formatEuro(priceEstimate.totalPrice)}`;
+      } else {
+        priceBtn.textContent = `${prefix}${formatEuro(priceEstimate.unitPrice)}`;
+      }
+      const sourceText =
+        priceEstimate.source === "custom"
+          ? "Eigener Preis"
+          : `Katalog: ${priceEstimate.label}`;
+      priceBtn.title = `${sourceText} — tippen zum Anpassen`;
+      priceBtn.setAttribute("aria-label", `Preis ändern für ${task.content}: ${priceBtn.textContent}`);
+    } else {
+      priceBtn.className = "task-price-btn is-missing";
+      priceBtn.textContent = "+ Preis";
+      priceBtn.title = "Stückpreis hinterlegen";
+      priceBtn.setAttribute("aria-label", `Preis hinterlegen für ${task.content}`);
+    }
+    priceBtn.addEventListener("click", () =>
+      openEditTaskDialog(task, "shopping", { focusPrice: true })
+    );
+    meta.appendChild(priceBtn);
+
+    main.appendChild(meta);
   } else {
     const dueLabel = formatDueBadge(task.due);
     const desc = String(task.description || "").trim();
@@ -1119,6 +1179,30 @@ function renderEssensplanTasks(allMeals) {
   }
 }
 
+function renderShoppingPriceSummary(summary) {
+  if (!summary || summary.totalCount === 0) {
+    el.shoppingPriceSummary.hidden = true;
+    return;
+  }
+  el.shoppingPriceTotal.textContent =
+    summary.pricedCount > 0 ? `~${formatEuro(summary.total)}` : "—";
+
+  const parts = [];
+  if (summary.unpricedCount > 0) {
+    parts.push(`${summary.pricedCount}/${summary.totalCount} Artikel`);
+    parts.push(`${summary.unpricedCount} ohne Preis`);
+  } else {
+    parts.push(
+      summary.totalCount === 1 ? "1 Artikel" : `${summary.totalCount} Artikel`
+    );
+  }
+  if (summary.totalUnits > summary.totalCount) {
+    parts.push(`${summary.totalUnits} Stk.`);
+  }
+  el.shoppingPriceMeta.textContent = parts.join(" · ");
+  el.shoppingPriceSummary.hidden = false;
+}
+
 function renderActiveView() {
   updateHeaderAndChrome();
   el.taskList.innerHTML = "";
@@ -1130,16 +1214,20 @@ function renderActiveView() {
   renderEssensplanFilterBar();
 
   if (showingEmpty) {
+    el.shoppingPriceSummary.hidden = true;
     el.completedSection.hidden = true;
     return;
   }
 
   const tasks = getActiveTasks();
   if (tab === "haushalt") {
+    el.shoppingPriceSummary.hidden = true;
     renderHaushaltTasks(tasks);
   } else if (tab === "essensplan") {
+    el.shoppingPriceSummary.hidden = true;
     renderEssensplanTasks(tasks);
   } else if (!tasks.length) {
+    el.shoppingPriceSummary.hidden = true;
     const emptyHint = document.createElement("li");
     emptyHint.className = "hint";
     emptyHint.style.textAlign = "center";
@@ -1147,8 +1235,16 @@ function renderActiveView() {
     emptyHint.textContent = "Keine offenen Artikel auf dieser Einkaufsliste.";
     el.taskList.appendChild(emptyHint);
   } else {
+    const summary = calculateShoppingTotal(
+      tasks,
+      state.catalog,
+      state.customPrices
+    );
+    renderShoppingPriceSummary(summary);
     for (const task of tasks) {
-      el.taskList.appendChild(buildOpenTaskCard(task, tab));
+      el.taskList.appendChild(
+        buildOpenTaskCard(task, tab, summary.byTaskId[String(task.id)] || null)
+      );
     }
   }
 
@@ -1179,6 +1275,7 @@ function persistLocalConfig() {
   writeStringStorage(STORAGE_KEYS.essensplanTaskId, state.listIds.essensplan);
   writeJsonStorage(STORAGE_KEYS.categoryOrder, state.categoryOrder);
   writeJsonStorage(STORAGE_KEYS.quickAddItems, state.quickAddItems);
+  writeJsonStorage(STORAGE_KEYS.customPrices, state.customPrices);
   writeJsonStorage(STORAGE_KEYS.autoSort, state.autoSort);
   writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
 }
@@ -1194,6 +1291,7 @@ function buildSyncedConfigPayload() {
       },
       categoryOrder: state.categoryOrder,
       favorites: state.quickAddItems,
+      customPrices: state.customPrices,
       autoSort: state.autoSort,
     },
     state.catalog
@@ -1224,6 +1322,7 @@ function adoptRemoteConfig(rawRemote) {
   state.listIds.essensplan = normalized.lists.essensplan;
   state.categoryOrder = normalized.categoryOrder;
   state.quickAddItems = normalized.favorites;
+  state.customPrices = normalized.customPrices;
   state.autoSort = normalized.autoSort;
   state.configUpdatedAt = normalized.updatedAt || new Date().toISOString();
   persistLocalConfig();
@@ -1554,7 +1653,17 @@ async function incrementTaskQuantity(task) {
   }
 }
 
-function openEditTaskDialog(task, tab) {
+function updateEditTaskPriceHint(content) {
+  const catalogEstimate = estimateItemPrice(content, state.catalog, null);
+  if (catalogEstimate) {
+    el.editTaskPriceHint.textContent = `Katalogpreis: ${formatEuro(catalogEstimate.unitPrice)} (${catalogEstimate.label}) — leer lassen für Standard`;
+  } else {
+    el.editTaskPriceHint.textContent =
+      "Kein Standardpreis hinterlegt — eigenen Stückpreis eingeben.";
+  }
+}
+
+function openEditTaskDialog(task, tab, { focusPrice = false } = {}) {
   if (!ensureConfigured(tab)) {
     return;
   }
@@ -1566,9 +1675,30 @@ function openEditTaskDialog(task, tab) {
   el.editTaskInput.value = task.content;
   el.editTaskError.hidden = true;
   el.editTaskError.textContent = "";
+
+  if (tab === "shopping") {
+    el.editTaskPriceWrap.hidden = false;
+    const key = normalizePriceKey(task.content);
+    const customAmount = key ? state.customPrices[key] : undefined;
+    el.editTaskPriceInput.value =
+      typeof customAmount === "number" && customAmount > 0
+        ? customAmount.toFixed(2).replace(".", ",")
+        : "";
+    updateEditTaskPriceHint(task.content);
+  } else {
+    el.editTaskPriceWrap.hidden = true;
+    el.editTaskPriceInput.value = "";
+    el.editTaskPriceHint.textContent = "";
+  }
+
   openDialog(el.editTaskDialog);
-  el.editTaskInput.focus();
-  el.editTaskInput.select();
+  if (tab === "shopping" && focusPrice) {
+    el.editTaskPriceInput.focus();
+    el.editTaskPriceInput.select();
+  } else {
+    el.editTaskInput.focus();
+    el.editTaskInput.select();
+  }
 }
 
 async function saveEditedTask(event) {
@@ -1585,16 +1715,55 @@ async function saveEditedTask(event) {
     el.editTaskInput.focus();
     return;
   }
-  if (newContent === task.content) {
+
+  let priceChanged = false;
+  let newPriceKey = "";
+  let parsedPrice = null;
+  if (tab === "shopping") {
+    const rawPrice = el.editTaskPriceInput.value.trim();
+    if (rawPrice) {
+      parsedPrice = parseEuroInput(rawPrice);
+      if (parsedPrice === null) {
+        el.editTaskError.textContent =
+          "Bitte einen gültigen Preis eingeben (z. B. 1,35).";
+        el.editTaskError.hidden = false;
+        el.editTaskPriceInput.focus();
+        return;
+      }
+    }
+    newPriceKey = normalizePriceKey(newContent);
+    const oldCustom = newPriceKey ? state.customPrices[newPriceKey] ?? null : null;
+    priceChanged = Boolean(newPriceKey) && oldCustom !== parsedPrice;
+  }
+
+  const contentChanged = newContent !== task.content;
+  if (!contentChanged && !priceChanged) {
     el.editTaskDialog.close();
     return;
   }
+
   el.saveEditTaskBtn.disabled = true;
   try {
-    await updateTask(task.id, { content: newContent }, state.token);
-    task.content = newContent;
+    if (contentChanged) {
+      await updateTask(task.id, { content: newContent }, state.token);
+      task.content = newContent;
+    }
+
+    if (priceChanged && newPriceKey) {
+      const nextPrices = { ...state.customPrices };
+      if (parsedPrice === null) {
+        delete nextPrices[newPriceKey];
+      } else {
+        nextPrices[newPriceKey] = parsedPrice;
+      }
+      state.customPrices = normalizeCustomPrices(nextPrices);
+      state.configUpdatedAt = new Date().toISOString();
+      writeJsonStorage(STORAGE_KEYS.customPrices, state.customPrices);
+      writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
+    }
+
     el.editTaskDialog.close();
-    if (tab === "shopping" && state.autoSort) {
+    if (contentChanged && tab === "shopping" && state.autoSort) {
       await sortAndSyncTasks({
         tasks: state.tasksByTab.shopping,
         silent: true,
@@ -1603,9 +1772,18 @@ async function saveEditedTask(event) {
     } else {
       renderActiveView();
     }
-    showToast(tab === "shopping" ? "Artikel aktualisiert." : "Aufgabe aktualisiert.");
+    if (priceChanged) {
+      await syncConfigToShoppingTask({ silent: true });
+    }
+    showToast(
+      tab === "shopping"
+        ? priceChanged && !contentChanged
+          ? "Preis gespeichert."
+          : "Artikel aktualisiert."
+        : "Aufgabe aktualisiert."
+    );
   } catch (error) {
-    showToast(`Fehler beim Umbenennen: ${error.message}`);
+    showToast(`Fehler beim Speichern: ${error.message}`);
   } finally {
     el.saveEditTaskBtn.disabled = false;
   }
@@ -2441,6 +2619,188 @@ function openCategoriesDialog() {
   openDialog(el.categoriesDialog);
 }
 
+function fillPriceForm(name, amount = null) {
+  el.priceNameInput.value = String(name || "");
+  el.priceAmountInput.value =
+    typeof amount === "number" && amount > 0
+      ? amount.toFixed(2).replace(".", ",")
+      : "";
+  el.priceFormError.hidden = true;
+  el.priceFormError.textContent = "";
+  el.priceAmountInput.focus();
+  el.priceAmountInput.select();
+}
+
+function renderPricesDialog() {
+  const tasks = state.tasksByTab.shopping || [];
+  el.pricesCurrentList.innerHTML = "";
+
+  const seenKeys = new Set();
+  const entries = [];
+  for (const task of tasks) {
+    const key = normalizePriceKey(task.content);
+    if (!key || seenKeys.has(key)) {
+      continue;
+    }
+    seenKeys.add(key);
+    const estimate = estimateItemPrice(task.content, state.catalog, state.customPrices);
+    entries.push({ key, name: key, display: task.content, estimate });
+  }
+  entries.sort((a, b) => {
+    const aMissing = a.estimate ? 1 : 0;
+    const bMissing = b.estimate ? 1 : 0;
+    if (aMissing !== bMissing) {
+      return aMissing - bMissing;
+    }
+    return a.key.localeCompare(b.key, "de");
+  });
+
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "Keine offenen Artikel auf der Einkaufsliste.";
+    el.pricesCurrentList.appendChild(empty);
+  } else {
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      row.className = "price-list-row";
+
+      const info = document.createElement("div");
+      info.className = "price-list-info";
+      const nameEl = document.createElement("div");
+      nameEl.className = "price-list-name";
+      nameEl.textContent = entry.display;
+      const subEl = document.createElement("div");
+      subEl.className = "price-list-sub";
+      subEl.textContent = entry.estimate
+        ? entry.estimate.source === "custom"
+          ? "Eigener Preis"
+          : `Standard: ${entry.estimate.label}`
+        : "Noch kein Preis hinterlegt";
+      info.append(nameEl, subEl);
+
+      const valueEl = document.createElement("span");
+      valueEl.className = "price-list-value";
+      valueEl.textContent = entry.estimate
+        ? formatEuro(entry.estimate.unitPrice)
+        : "—";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "icon-btn";
+      editBtn.title = "Preis bearbeiten";
+      editBtn.textContent = "✎";
+      editBtn.addEventListener("click", () =>
+        fillPriceForm(entry.key, entry.estimate?.unitPrice ?? null)
+      );
+
+      row.append(info, valueEl, editBtn);
+      el.pricesCurrentList.appendChild(row);
+    }
+  }
+
+  el.pricesCustomList.innerHTML = "";
+  const customKeys = Object.keys(state.customPrices).sort((a, b) =>
+    a.localeCompare(b, "de")
+  );
+  el.resetCustomPricesBtn.disabled = customKeys.length === 0;
+
+  if (!customKeys.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "Noch keine eigenen Preise gespeichert.";
+    el.pricesCustomList.appendChild(empty);
+  } else {
+    for (const key of customKeys) {
+      const amount = state.customPrices[key];
+      const row = document.createElement("div");
+      row.className = "price-list-row";
+
+      const info = document.createElement("div");
+      info.className = "price-list-info";
+      const nameEl = document.createElement("div");
+      nameEl.className = "price-list-name";
+      nameEl.textContent = key;
+      info.appendChild(nameEl);
+
+      const valueEl = document.createElement("span");
+      valueEl.className = "price-list-value";
+      valueEl.textContent = formatEuro(amount);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "icon-btn";
+      editBtn.title = "Bearbeiten";
+      editBtn.textContent = "✎";
+      editBtn.addEventListener("click", () => fillPriceForm(key, amount));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "icon-btn";
+      delBtn.title = "Entfernen";
+      delBtn.textContent = "🗑";
+      delBtn.addEventListener("click", async () => {
+        const next = { ...state.customPrices };
+        delete next[key];
+        await persistAndSyncCustomPrices(next, `Preis für „${key}“ entfernt.`);
+      });
+
+      row.append(info, valueEl, editBtn, delBtn);
+      el.pricesCustomList.appendChild(row);
+    }
+  }
+}
+
+async function persistAndSyncCustomPrices(nextPrices, toastMessage) {
+  state.customPrices = normalizeCustomPrices(nextPrices);
+  state.configUpdatedAt = new Date().toISOString();
+  writeJsonStorage(STORAGE_KEYS.customPrices, state.customPrices);
+  writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
+  renderActiveView();
+  if (el.pricesDialog.open) {
+    renderPricesDialog();
+  }
+  showToast(toastMessage);
+  await syncConfigToShoppingTask({ silent: true });
+}
+
+function openPricesDialog() {
+  el.priceNameInput.value = "";
+  el.priceAmountInput.value = "";
+  el.priceFormError.hidden = true;
+  el.priceFormError.textContent = "";
+  renderPricesDialog();
+  openDialog(el.pricesDialog);
+}
+
+async function submitPriceForm(event) {
+  event.preventDefault();
+  const rawName = el.priceNameInput.value.trim();
+  const key = normalizePriceKey(rawName);
+  if (!key) {
+    el.priceFormError.textContent = "Bitte einen Produktnamen eingeben.";
+    el.priceFormError.hidden = false;
+    el.priceNameInput.focus();
+    return;
+  }
+  const amount = parseEuroInput(el.priceAmountInput.value);
+  if (amount === null) {
+    el.priceFormError.textContent =
+      "Bitte einen gültigen Preis eingeben (z. B. 1,35).";
+    el.priceFormError.hidden = false;
+    el.priceAmountInput.focus();
+    return;
+  }
+  el.priceFormError.hidden = true;
+  el.priceFormError.textContent = "";
+  el.priceNameInput.value = "";
+  el.priceAmountInput.value = "";
+  await persistAndSyncCustomPrices(
+    { ...state.customPrices, [key]: amount },
+    `Preis gespeichert: ${formatEuro(amount)}.`
+  );
+}
+
 function openCleanupDialog() {
   const tab = state.activeTab;
   if (!ensureConfigured(tab) || state.isDeletingCompleted) {
@@ -3198,6 +3558,8 @@ function wireEvents() {
   el.emptySetupBtn.addEventListener("click", openConnectionDialog);
   el.menuFavoritesBtn.addEventListener("click", openFavoritesDialog);
   el.menuCategoriesBtn.addEventListener("click", openCategoriesDialog);
+  el.menuPricesBtn.addEventListener("click", openPricesDialog);
+  el.openPricesFromSummaryBtn.addEventListener("click", openPricesDialog);
   el.menuCleanupBtn.addEventListener("click", openCleanupDialog);
   el.menuAutoSortBtn.addEventListener("click", async () => {
     state.autoSort = !state.autoSort;
@@ -3315,12 +3677,30 @@ function wireEvents() {
 
   el.cleanupConfirmBtn.addEventListener("click", runDeleteCompleted);
 
+  el.pricesForm.addEventListener("submit", submitPriceForm);
+  el.resetCustomPricesBtn.addEventListener("click", async () => {
+    await persistAndSyncCustomPrices({}, "Eigene Preise zurückgesetzt.");
+  });
+
   el.editTaskForm.addEventListener("submit", saveEditedTask);
   el.editTaskInput.addEventListener("input", () => {
     if (!el.editTaskError.hidden) {
       el.editTaskError.hidden = true;
       el.editTaskError.textContent = "";
     }
+    if (state.editingTaskRole === "shopping") {
+      updateEditTaskPriceHint(el.editTaskInput.value);
+    }
+  });
+  el.editTaskPriceInput.addEventListener("input", () => {
+    if (!el.editTaskError.hidden) {
+      el.editTaskError.hidden = true;
+      el.editTaskError.textContent = "";
+    }
+  });
+  el.clearEditTaskPriceBtn.addEventListener("click", () => {
+    el.editTaskPriceInput.value = "";
+    el.editTaskPriceInput.focus();
   });
   el.editTaskDialog.addEventListener("close", () => {
     state.editingTask = null;
@@ -3333,7 +3713,7 @@ async function init() {
 
   registerServiceWorker();
 
-  const response = await fetch("./catalog.json?v=10", { cache: "no-store" });
+  const response = await fetch("./catalog.json?v=11", { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Katalog konnte nicht geladen werden.");
   }
@@ -3359,6 +3739,9 @@ async function init() {
   state.quickAddItems = normalizeQuickAddItems(
     readJsonStorage(STORAGE_KEYS.quickAddItems),
     state.catalog
+  );
+  state.customPrices = normalizeCustomPrices(
+    readJsonStorage(STORAGE_KEYS.customPrices)
   );
   state.autoSort = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoSort), false);
   state.autoRefresh = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoRefresh), false);
