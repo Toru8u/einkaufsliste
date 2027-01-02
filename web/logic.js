@@ -609,6 +609,7 @@ export function sanitizeSyncedConfig(rawConfig, catalog) {
     categoryOrder: normalizeCategoryOrder(source.categoryOrder, catalog),
     favorites: normalizeQuickAddItems(source.favorites, catalog),
     autoSort: parseBoolPref(source.autoSort, false),
+    showPrices: parseBoolPref(source.showPrices, false),
     customPrices: normalizeCustomPrices(source.customPrices),
   };
 }

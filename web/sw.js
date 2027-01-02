@@ -1,12 +1,12 @@
-const CACHE_NAME = "einkaufsliste-pwa-v9";
+const CACHE_NAME = "einkaufsliste-pwa-v10";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=11",
-  "./logic.js?v=11",
-  "./todoist-api.js?v=11",
-  "./app.js?v=11",
-  "./catalog.json?v=11",
+  "./styles.css?v=12",
+  "./logic.js?v=12",
+  "./todoist-api.js?v=12",
+  "./app.js?v=12",
+  "./catalog.json?v=12",
   "./manifest.webmanifest",
   "./icon.svg",
   "./icon-192.png",

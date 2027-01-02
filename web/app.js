@@ -48,7 +48,7 @@ import {
   sortCandidatesForRole,
   sortHaushaltTasks,
   sortTasks,
-} from "./logic.js?v=11";
+} from "./logic.js?v=12";
 import {
   closeTask,
   createTask,
@@ -62,7 +62,7 @@ import {
   reopenTask,
   syncCommands,
   updateTask,
-} from "./todoist-api.js?v=11";
+} from "./todoist-api.js?v=12";
 
 const STORAGE_KEYS = {
   token: "einkaufsliste.todoist_api_token",
@@ -72,6 +72,7 @@ const STORAGE_KEYS = {
   categoryOrder: "einkaufsliste.category_order",
   quickAddItems: "einkaufsliste.quick_add_items",
   customPrices: "einkaufsliste.custom_prices",
+  showPrices: "einkaufsliste.show_prices",
   autoSort: "einkaufsliste.auto_sort",
   autoRefresh: "einkaufsliste.auto_refresh",
   configUpdatedAt: "einkaufsliste.config_updated_at",
@@ -108,6 +109,7 @@ const state = {
   categoryOrder: [],
   quickAddItems: [],
   customPrices: {},
+  showPrices: false,
   autoSort: false,
   autoRefresh: false,
   configUpdatedAt: "",
@@ -153,6 +155,7 @@ const el = {
   listSubtitle: document.getElementById("listSubtitle"),
   shoppingDateBtn: document.getElementById("shoppingDateBtn"),
   refreshBtn: document.getElementById("refreshBtn"),
+  priceToggleBtn: document.getElementById("priceToggleBtn"),
   sortBtn: document.getElementById("sortBtn"),
   settingsMenuBtn: document.getElementById("settingsMenuBtn"),
   settingsMenu: document.getElementById("settingsMenu"),
@@ -164,6 +167,7 @@ const el = {
   menuCleanupBtn: document.getElementById("menuCleanupBtn"),
   menuShoppingDivider: document.getElementById("menuShoppingDivider"),
   menuAutoSortBtn: document.getElementById("menuAutoSortBtn"),
+  menuShowPricesBtn: document.getElementById("menuShowPricesBtn"),
   menuAutoRefreshBtn: document.getElementById("menuAutoRefreshBtn"),
   menuAboutBtn: document.getElementById("menuAboutBtn"),
   addForm: document.getElementById("addForm"),
@@ -509,12 +513,14 @@ function updateHeaderAndChrome() {
     el.shoppingDateBtn.hidden = true;
   }
 
+  el.priceToggleBtn.hidden = !(isShopping && linked);
   el.sortBtn.hidden = !isShopping;
   el.menuSortBtn.hidden = !isShopping;
   el.menuFavoritesBtn.hidden = !isShopping;
   el.menuCategoriesBtn.hidden = !isShopping;
   el.menuPricesBtn.hidden = !isShopping;
   el.menuAutoSortBtn.hidden = !isShopping;
+  el.menuShowPricesBtn.hidden = !isShopping;
   el.menuShoppingDivider.hidden = false;
 
   const listLabel = LIST_ROLES[tab]?.label || "Liste";
@@ -562,7 +568,14 @@ function updateHeaderAndChrome() {
 
 function renderSettingsToggles() {
   el.menuAutoSortBtn.setAttribute("aria-checked", String(state.autoSort));
+  el.menuShowPricesBtn.setAttribute("aria-checked", String(state.showPrices));
   el.menuAutoRefreshBtn.setAttribute("aria-checked", String(state.autoRefresh));
+  el.priceToggleBtn.setAttribute("aria-pressed", String(state.showPrices));
+  const priceToggleLabel = state.showPrices
+    ? "Preise ausblenden"
+    : "Preise anzeigen";
+  el.priceToggleBtn.title = priceToggleLabel;
+  el.priceToggleBtn.setAttribute("aria-label", priceToggleLabel);
 }
 
 function renderQuickAddBar() {
@@ -692,32 +705,34 @@ function buildOpenTaskCard(task, tab, priceEstimate = null) {
     cat.textContent = `${category.emoji} ${category.label}`;
     meta.appendChild(cat);
 
-    const priceBtn = document.createElement("button");
-    priceBtn.type = "button";
-    if (priceEstimate) {
-      const prefix = priceEstimate.source === "custom" ? "" : "~";
-      priceBtn.className = `task-price-btn${priceEstimate.source === "custom" ? " is-custom" : ""}`;
-      if (priceEstimate.quantity > 1) {
-        priceBtn.textContent = `${priceEstimate.quantity}× ${formatEuro(priceEstimate.unitPrice)} = ${prefix}${formatEuro(priceEstimate.totalPrice)}`;
+    if (state.showPrices) {
+      const priceBtn = document.createElement("button");
+      priceBtn.type = "button";
+      if (priceEstimate) {
+        const prefix = priceEstimate.source === "custom" ? "" : "~";
+        priceBtn.className = `task-price-btn${priceEstimate.source === "custom" ? " is-custom" : ""}`;
+        if (priceEstimate.quantity > 1) {
+          priceBtn.textContent = `${priceEstimate.quantity}× ${formatEuro(priceEstimate.unitPrice)} = ${prefix}${formatEuro(priceEstimate.totalPrice)}`;
+        } else {
+          priceBtn.textContent = `${prefix}${formatEuro(priceEstimate.unitPrice)}`;
+        }
+        const sourceText =
+          priceEstimate.source === "custom"
+            ? "Eigener Preis"
+            : `Katalog: ${priceEstimate.label}`;
+        priceBtn.title = `${sourceText} — tippen zum Anpassen`;
+        priceBtn.setAttribute("aria-label", `Preis ändern für ${task.content}: ${priceBtn.textContent}`);
       } else {
-        priceBtn.textContent = `${prefix}${formatEuro(priceEstimate.unitPrice)}`;
+        priceBtn.className = "task-price-btn is-missing";
+        priceBtn.textContent = "+ Preis";
+        priceBtn.title = "Stückpreis hinterlegen";
+        priceBtn.setAttribute("aria-label", `Preis hinterlegen für ${task.content}`);
       }
-      const sourceText =
-        priceEstimate.source === "custom"
-          ? "Eigener Preis"
-          : `Katalog: ${priceEstimate.label}`;
-      priceBtn.title = `${sourceText} — tippen zum Anpassen`;
-      priceBtn.setAttribute("aria-label", `Preis ändern für ${task.content}: ${priceBtn.textContent}`);
-    } else {
-      priceBtn.className = "task-price-btn is-missing";
-      priceBtn.textContent = "+ Preis";
-      priceBtn.title = "Stückpreis hinterlegen";
-      priceBtn.setAttribute("aria-label", `Preis hinterlegen für ${task.content}`);
+      priceBtn.addEventListener("click", () =>
+        openEditTaskDialog(task, "shopping", { focusPrice: true })
+      );
+      meta.appendChild(priceBtn);
     }
-    priceBtn.addEventListener("click", () =>
-      openEditTaskDialog(task, "shopping", { focusPrice: true })
-    );
-    meta.appendChild(priceBtn);
 
     main.appendChild(meta);
   } else {
@@ -1234,7 +1249,7 @@ function renderActiveView() {
     emptyHint.style.padding = "18px 8px";
     emptyHint.textContent = "Keine offenen Artikel auf dieser Einkaufsliste.";
     el.taskList.appendChild(emptyHint);
-  } else {
+  } else if (state.showPrices) {
     const summary = calculateShoppingTotal(
       tasks,
       state.catalog,
@@ -1245,6 +1260,11 @@ function renderActiveView() {
       el.taskList.appendChild(
         buildOpenTaskCard(task, tab, summary.byTaskId[String(task.id)] || null)
       );
+    }
+  } else {
+    el.shoppingPriceSummary.hidden = true;
+    for (const task of tasks) {
+      el.taskList.appendChild(buildOpenTaskCard(task, tab, null));
     }
   }
 
@@ -1276,6 +1296,7 @@ function persistLocalConfig() {
   writeJsonStorage(STORAGE_KEYS.categoryOrder, state.categoryOrder);
   writeJsonStorage(STORAGE_KEYS.quickAddItems, state.quickAddItems);
   writeJsonStorage(STORAGE_KEYS.customPrices, state.customPrices);
+  writeJsonStorage(STORAGE_KEYS.showPrices, state.showPrices);
   writeJsonStorage(STORAGE_KEYS.autoSort, state.autoSort);
   writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
 }
@@ -1292,6 +1313,7 @@ function buildSyncedConfigPayload() {
       categoryOrder: state.categoryOrder,
       favorites: state.quickAddItems,
       customPrices: state.customPrices,
+      showPrices: state.showPrices,
       autoSort: state.autoSort,
     },
     state.catalog
@@ -1323,6 +1345,7 @@ function adoptRemoteConfig(rawRemote) {
   state.categoryOrder = normalized.categoryOrder;
   state.quickAddItems = normalized.favorites;
   state.customPrices = normalized.customPrices;
+  state.showPrices = normalized.showPrices;
   state.autoSort = normalized.autoSort;
   state.configUpdatedAt = normalized.updatedAt || new Date().toISOString();
   persistLocalConfig();
@@ -1676,7 +1699,7 @@ function openEditTaskDialog(task, tab, { focusPrice = false } = {}) {
   el.editTaskError.hidden = true;
   el.editTaskError.textContent = "";
 
-  if (tab === "shopping") {
+  if (tab === "shopping" && (state.showPrices || focusPrice)) {
     el.editTaskPriceWrap.hidden = false;
     const key = normalizePriceKey(task.content);
     const customAmount = key ? state.customPrices[key] : undefined;
@@ -1719,7 +1742,7 @@ async function saveEditedTask(event) {
   let priceChanged = false;
   let newPriceKey = "";
   let parsedPrice = null;
-  if (tab === "shopping") {
+  if (tab === "shopping" && !el.editTaskPriceWrap.hidden) {
     const rawPrice = el.editTaskPriceInput.value.trim();
     if (rawPrice) {
       parsedPrice = parseEuroInput(rawPrice);
@@ -3570,6 +3593,19 @@ function wireEvents() {
     showToast(`Automatisch sortieren ${state.autoSort ? "aktiviert" : "deaktiviert"}.`);
     await syncConfigToShoppingTask({ silent: true });
   });
+  async function toggleShowPrices() {
+    closeSettingsMenu();
+    state.showPrices = !state.showPrices;
+    state.configUpdatedAt = new Date().toISOString();
+    writeJsonStorage(STORAGE_KEYS.showPrices, state.showPrices);
+    writeStringStorage(STORAGE_KEYS.configUpdatedAt, state.configUpdatedAt);
+    renderSettingsToggles();
+    renderActiveView();
+    showToast(`Preisanzeige ${state.showPrices ? "aktiviert" : "deaktiviert"}.`);
+    await syncConfigToShoppingTask({ silent: true });
+  }
+  el.priceToggleBtn.addEventListener("click", toggleShowPrices);
+  el.menuShowPricesBtn.addEventListener("click", toggleShowPrices);
   el.menuAutoRefreshBtn.addEventListener("click", () => {
     state.autoRefresh = !state.autoRefresh;
     writeJsonStorage(STORAGE_KEYS.autoRefresh, state.autoRefresh);
@@ -3688,7 +3724,7 @@ function wireEvents() {
       el.editTaskError.hidden = true;
       el.editTaskError.textContent = "";
     }
-    if (state.editingTaskRole === "shopping") {
+    if (state.editingTaskRole === "shopping" && !el.editTaskPriceWrap.hidden) {
       updateEditTaskPriceHint(el.editTaskInput.value);
     }
   });
@@ -3713,7 +3749,7 @@ async function init() {
 
   registerServiceWorker();
 
-  const response = await fetch("./catalog.json?v=11", { cache: "no-store" });
+  const response = await fetch("./catalog.json?v=12", { cache: "no-store" });
   if (!response.ok) {
     throw new Error("Katalog konnte nicht geladen werden.");
   }
@@ -3743,6 +3779,7 @@ async function init() {
   state.customPrices = normalizeCustomPrices(
     readJsonStorage(STORAGE_KEYS.customPrices)
   );
+  state.showPrices = parseBoolPref(readJsonStorage(STORAGE_KEYS.showPrices), false);
   state.autoSort = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoSort), false);
   state.autoRefresh = parseBoolPref(readJsonStorage(STORAGE_KEYS.autoRefresh), false);
   state.configUpdatedAt = readStringStorage(STORAGE_KEYS.configUpdatedAt);

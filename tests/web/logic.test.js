@@ -724,13 +724,25 @@ describe("shopping price estimation and quantities", () => {
       {
         v: 1,
         lists: { haushalt: "1" },
+        showPrices: true,
         customPrices: { "3x Butter": "1,29", bad: 0 },
       },
       catalog
     );
+    assert.equal(synced.showPrices, true);
     assert.deepEqual(synced.customPrices, { butter: 1.29 });
 
+    const syncedOff = sanitizeSyncedConfig(
+      {
+        v: 1,
+        showPrices: false,
+      },
+      catalog
+    );
+    assert.equal(syncedOff.showPrices, false);
+
     const legacySynced = sanitizeSyncedConfig({ v: 1 }, catalog);
+    assert.equal(legacySynced.showPrices, false);
     assert.deepEqual(legacySynced.customPrices, {});
   });
 

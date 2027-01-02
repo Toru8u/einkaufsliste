@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=11">
+  <link rel="stylesheet" href="./styles.css?v=12">
 </head>
 <body>
   <div class="app-shell">
@@ -32,6 +32,7 @@
       </div>
       <div class="header-actions">
         <button type="button" class="icon-btn" id="refreshBtn" title="Neu laden" aria-label="Neu laden">↻</button>
+        <button type="button" class="icon-btn" id="priceToggleBtn" title="Preise anzeigen" aria-label="Preise anzeigen" aria-pressed="false" hidden>€</button>
         <button type="button" class="icon-btn" id="sortBtn" title="Nach Supermarkt sortieren" aria-label="Sortieren">⇅</button>
         <div class="settings-menu">
           <button
@@ -54,6 +55,10 @@
             <button type="button" class="menu-item menu-toggle" id="menuAutoSortBtn" role="menuitemcheckbox" aria-checked="false">
               <span class="menu-check" aria-hidden="true"></span>
               <span>Automatisch sortieren</span>
+            </button>
+            <button type="button" class="menu-item menu-toggle" id="menuShowPricesBtn" role="menuitemcheckbox" aria-checked="false">
+              <span class="menu-check" aria-hidden="true"></span>
+              <span>Preise anzeigen</span>
             </button>
             <button type="button" class="menu-item menu-toggle" id="menuAutoRefreshBtn" role="menuitemcheckbox" aria-checked="false">
               <span class="menu-check" aria-hidden="true"></span>
@@ -284,7 +289,7 @@
         <button type="button" class="icon-btn" data-close-dialog aria-label="Schließen">✕</button>
       </div>
       <div class="dialog-content">
-        <p class="status-line" id="aboutVersionText" style="font-weight: 700;">Version 1.4.0</p>
+        <p class="status-line" id="aboutVersionText" style="font-weight: 700;">Version 1.4.1</p>
         <p class="hint">
           Inoffizielle Todoist-PWA für Einkaufen, Haushalt und Essensplan (nicht verbunden mit Doist). Alle API-Anfragen laufen direkt von deinem Browser an api.todoist.com.
         </p>
@@ -607,6 +612,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>

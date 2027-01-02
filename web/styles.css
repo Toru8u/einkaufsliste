@@ -450,6 +450,12 @@ body {
   cursor: not-allowed;
 }
 
+.icon-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 16%, var(--surface));
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 .btn-primary {
   background: var(--brand);
   color: var(--brand-text);
